@@ -419,7 +419,7 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 		}
 
 		entry := cf.Entries[name]
-		if entry == nil || entry.ConfigHash != cache.ConfigHash(mcpCfg) {
+		if !entry.Matches(mcpCfg) {
 			continue
 		}
 
@@ -617,6 +617,7 @@ func (r *Registry) updateCache(mcpName string) {
 
 	entry := &cache.CacheEntry{
 		ConfigHash:    cache.ConfigHash(cfg),
+		CommandStamp:  cache.CommandStamp(cfg),
 		ServerName:    serverName,
 		ServerVersion: serverVersion,
 		Tools:         cachedTools,
