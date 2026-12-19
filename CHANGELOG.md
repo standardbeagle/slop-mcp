@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An upgraded server's tools are found again.** The tool cache was keyed on a server's configuration only, so replacing its binary in place left `search_tools`, `get_metadata` and the `execute_tool` preflight answering from the old version's list (agnt 0.18 served as 0.15.1's 22 tools, for months). Entries now also record the executable's resolved path, size and modification time; a mismatch relists the server in the background at startup, serving the old list until the new one arrives (and keeping it if the server cannot start there). Entries from earlier versions are refreshed once. Servers behind a wrapper (`npx`, `uv`) are stamped by the wrapper, so use `dynamic` for one that upgrades itself.
 - **One slow server no longer holds up the others at startup.** Servers without a cached list connect four at a time instead of one after another.
 
+### Removed
+
+- **The `devkey` property and `SLOP_DEVKEY_BINARY`.** Start a server that needs a secret through your secret store's runner instead, e.g. `command "beaglectl"` with `args "secret" "run" "NAME" "--" "server"`. A config that still has the property is refused.
+
 ## [0.15.0] - 2026-09-05
 
 ### Added
