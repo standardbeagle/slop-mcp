@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -29,6 +30,7 @@ type CachedToolInfo struct {
 // CacheEntry holds cached tool metadata for a single MCP server.
 type CacheEntry struct {
 	ConfigHash    string           `json:"config_hash"`    // SHA-256 of identity fields
+	CommandStamp  string           `json:"command_stamp"`  // Binary the tools were listed from; see CommandStamp
 	ServerName    string           `json:"server_name"`    // From InitializeResult.ServerInfo.Name
 	ServerVersion string           `json:"server_version"` // From InitializeResult.ServerInfo.Version
 	Tools         []CachedToolInfo `json:"tools"`          // Full tool list with schemas
@@ -108,6 +110,37 @@ func ConfigHash(cfg config.MCPConfig) string {
 	h.Write([]byte("\n"))
 
 	return fmt.Sprintf("%x", h.Sum(nil))[:16]
+}
+
+// CommandStamp identifies the executable a command-transport MCP runs: its
+// resolved path, size and modification time. ConfigHash alone cannot tell that a
+// server was upgraded in place, so its old tool list would be served until
+// something happened to connect. Empty for URL transports and for a command that
+// does not resolve. A wrapper (npx, uv, a shell script) is stamped as itself:
+// what it launches is not visible from here.
+func CommandStamp(cfg config.MCPConfig) string {
+	if cfg.Command == "" {
+		return ""
+	}
+	path, err := exec.LookPath(cfg.Command)
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
+}
+
+// Matches reports whether the entry still describes the server cfg launches:
+// same configuration, same executable. An entry written before stamps existed
+// does not match a command that resolves, so it is refreshed once.
+func (e *CacheEntry) Matches(cfg config.MCPConfig) bool {
+	return e != nil && e.ConfigHash == ConfigHash(cfg) && e.CommandStamp == CommandStamp(cfg)
 }
 
 // sortedMapString returns a deterministic string representation of a map.
@@ -226,13 +259,10 @@ func (s *Store) SetEntry(name string, entry *CacheEntry) error {
 	return s.saveUnlocked(cf)
 }
 
-// IsValid checks if a cached entry exists and its ConfigHash matches the current config.
+// IsValid checks if a cached entry exists and still describes the configured server.
 func (s *Store) IsValid(name string, cfg config.MCPConfig) bool {
 	entry, err := s.GetEntry(name)
-	if err != nil || entry == nil {
-		return false
-	}
-	return entry.ConfigHash == ConfigHash(cfg)
+	return err == nil && entry.Matches(cfg)
 }
 
 func emptyCacheFile() *CacheFile {
