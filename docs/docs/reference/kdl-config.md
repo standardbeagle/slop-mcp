@@ -48,7 +48,6 @@ mcp "my-mcp" {
 | `command` | string | Yes | Executable command |
 | `args` | strings | No | Command arguments |
 | `env` | block | No | Environment variables (merged with system env), passed literally |
-| `devkey` | string | No | devkey key name(s), comma-separated. Launches the server via `devkey run` so secrets stay out of this file — see [Secrets](#secrets-use-devkey-not-env) |
 
 Example:
 
@@ -101,7 +100,7 @@ mcp "custom-api" {
     transport "http"
     url "https://api.example.com/mcp"
     headers {
-        X-API-Key "literal-value-or-see-devkey"
+        X-API-Key "literal-value"
     }
 }
 ```
@@ -148,41 +147,26 @@ mcp "my-mcp" {
 }
 ```
 
-### Secrets: use `devkey`, not `env`
+### Secrets: use a secret store, not `env`
 
 A token written into `env` is a plaintext secret in a config file. It survives
 in backups, in anything that syncs the file, and in the output of any command
 that prints the config while debugging.
 
-Instead, name the key and let the [devkey](https://github.com/standardbeagle/dev-setup)
-broker inject it:
+Instead, start the server through a secret store's runner, so the value goes
+straight into the server's environment and never into slop-mcp's config or logs.
+With BeagleTerm's secrets:
 
 ```kdl
 mcp "figma-query" {
-    command "figma-query"
-    devkey "figma"
+    command "beaglectl"
+    args "secret" "run" "FIGMA_ACCESS_TOKEN" "--" "figma-query"
 }
 ```
 
-slop-mcp launches the server as `devkey run figma -- figma-query`. devkey puts
-the values in the child's environment itself, so the secret never enters
-slop-mcp's memory, its config, or its logs. Keep using `env` alongside it for
-everything that is not a secret.
-
-A server needing more than one key names them comma-separated, matching
-`devkey run`:
-
-```kdl
-    devkey "figma,openrouter"
-```
-
-The key must be declared in devkey's registry and granted on this machine
-(`devkey approve <key> --ttl 30m`). Grants are per-machine and time-boxed, so a
-server spawned after its grant expires fails to connect until it is re-approved.
-
-If `devkey` is not on `PATH` — common when an agent runs from a non-login shell
-— set `SLOP_DEVKEY_BINARY` to its full path. Without it the connection fails
-with an error naming the missing broker rather than a generic transport error.
+Any runner of the form `<tool> run … -- <command>` works the same way. Give its
+full path if agents start from a shell whose `PATH` omits it, and keep using
+`env` for everything that is not a secret.
 
 ## Comments
 
@@ -334,14 +318,14 @@ Group related MCPs with comment headers for clarity.
 
 ### 5. Keep Secrets Out of Config Entirely
 
-Prefer `devkey` over a literal in any file, local or not. Gitignoring a config
+Prefer a secret store over a literal in any file, local or not. Gitignoring a config
 keeps it off the remote; it does not keep it out of backups, out of a synced
 home directory, or out of a terminal that printed the file while debugging.
 
 ```kdl
 mcp "secret-mcp" {
-    command "secret-server"
-    devkey "my-service"
+    command "beaglectl"
+    args "secret" "run" "MY_SERVICE_KEY" "--" "secret-server"
 }
 ```
 
