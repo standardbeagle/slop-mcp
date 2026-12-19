@@ -246,6 +246,7 @@ type Registry struct {
 	healthCheckCancel context.CancelFunc       // cancels background health check goroutine
 	cache             *cache.Store             // disk cache for tool metadata
 	connectMu         map[string]chan struct{} // per-MCP semaphore serializing lifecycle ops
+	staleCache        map[string]bool          // cached tool lists from a since-replaced binary; refreshed by ConnectFromConfig
 	closed            bool                     // set by Close; blocks late connection installs
 	reconnecting      map[string]bool          // MCPs with an in-flight auto-reconnect goroutine
 }
@@ -419,7 +420,7 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 		}
 
 		entry := cf.Entries[name]
-		if !entry.Matches(mcpCfg) {
+		if entry == nil || entry.ConfigHash != cache.ConfigHash(mcpCfg) {
 			continue
 		}
 
@@ -437,6 +438,14 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 		if r.setCachedLocked(mcpCfg, tools) {
 			changed = true
 			loaded++
+			// The binary was replaced since the list was made. Serve the old list
+			// meanwhile -- ConnectFromConfig refreshes it in the background.
+			if !entry.Matches(mcpCfg) {
+				if r.staleCache == nil {
+					r.staleCache = make(map[string]bool)
+				}
+				r.staleCache[name] = true
+			}
 			r.logger.Info("loaded MCP from cache",
 				"mcp_name", name,
 				"tool_count", len(entry.Tools),
@@ -2450,25 +2459,72 @@ func extractParamsFromSchema(schema map[string]any) []ParamInfo {
 	return params
 }
 
-// ConnectFromConfig connects all MCPs from a config.
-// MCPs in StateCached are skipped (they lazy-connect on demand).
+// startupConnects bounds how many MCPs ConnectFromConfig starts at once: enough
+// that one slow server does not hold up the rest, few enough not to launch a
+// long config's processes all together.
+const startupConnects = 4
+
+// ConnectFromConfig connects the MCPs of a config that need it, a few at a time.
+// MCPs loaded from cache are skipped (they lazy-connect on demand), except those
+// whose cached list is stale: they are connected to refresh it.
 func (r *Registry) ConnectFromConfig(ctx context.Context, cfg *config.Config) error {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, startupConnects)
 	for _, mcpCfg := range cfg.MCPs {
-		// Skip MCPs that are already loaded from cache -- they will lazy-connect
-		if r.GetState(mcpCfg.Name) == StateCached {
+		cached := r.GetState(mcpCfg.Name) == StateCached
+		r.mu.Lock()
+		stale := r.staleCache[mcpCfg.Name]
+		delete(r.staleCache, mcpCfg.Name)
+		r.mu.Unlock()
+		if cached && !stale {
 			continue
 		}
 
-		if err := r.Connect(ctx, mcpCfg); err != nil {
-			// Debug level: errors are stored in state for status queries
-			r.logger.Debug("failed to connect to MCP", "mcp_name", mcpCfg.Name, "error", err)
-			continue
-		}
-
-		// Update cache after successful connect
-		r.updateCache(mcpCfg.Name)
+		wg.Add(1)
+		go func(mcpCfg config.MCPConfig) {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if cached {
+				r.refreshCached(ctx, mcpCfg)
+				return
+			}
+			if err := r.Connect(ctx, mcpCfg); err != nil {
+				// Debug level: errors are stored in state for status queries
+				r.logger.Debug("failed to connect to MCP", "mcp_name", mcpCfg.Name, "error", err)
+				return
+			}
+			r.updateCache(mcpCfg.Name)
+		}(mcpCfg)
 	}
+	wg.Wait()
 	return nil
+}
+
+// refreshCached connects a cached MCP to renew its tool list. If it cannot start
+// here (some servers refuse outside a project), the old list is kept: the MCP
+// goes back to cached, and the next call to it reports the real error.
+func (r *Registry) refreshCached(ctx context.Context, cfg config.MCPConfig) {
+	r.mu.RLock()
+	old := r.tools[cfg.Name]
+	r.mu.RUnlock()
+
+	err := r.EnsureConnected(ctx, cfg.Name)
+	if err == nil {
+		return
+	}
+	r.logger.Debug("failed to refresh cached MCP", "mcp_name", cfg.Name, "error", err)
+
+	// Only undo our own failure: an unregister or a reconnect meanwhile wins.
+	r.mu.Lock()
+	restored := false
+	if st, ok := r.states[cfg.Name]; ok && st.state == StateError && !r.closed {
+		restored = r.setCachedLocked(cfg, old)
+	}
+	r.mu.Unlock()
+	if restored {
+		r.rebuildIndex()
+	}
 }
 
 // AddToolsForTesting adds tools to the index for testing purposes.
