@@ -760,7 +760,9 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 		if httpClient := r.buildHTTPClient(ctx, cfg); httpClient != nil {
 			sseTransport.HTTPClient = httpClient
 		}
-		transport = sseTransport
+		// The SDK ties the event stream to the context it is dialed with, and
+		// connectCtx below ends when this function returns.
+		transport = sessionTransport{sseTransport}
 
 	case "http", "streamable":
 		streamTransport := &mcp.StreamableClientTransport{
@@ -783,8 +785,10 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	defer cancel()
 
 	// Connect
-	session, err := client.Connect(connectCtx, transport, nil)
+	dialed := &dialedTransport{Transport: transport}
+	session, err := client.Connect(connectCtx, dialed, nil)
 	if err != nil {
+		dialed.abandon()
 		// Check if error indicates authentication required. Match specific
 		// auth signals only -- a bare "authentication" substring also appears
 		// in unrelated failures (e.g. TLS handshake text) and would wrongly
