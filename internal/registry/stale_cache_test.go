@@ -20,7 +20,8 @@ const fakeCrash = "Error: API_KEY is not set"
 // TestMain lets the test binary stand in for an MCP server: SLOP_TEST_MCP=serve
 // offers one tool, new_tool, after SLOP_TEST_MCP_DELAY; =fail exits at once.
 // With SLOP_TEST_MCP_CRASH set, =fail prints fakeCrash on stderr first, and
-// new_tool prints it and exits instead of answering.
+// new_tool prints it and exits instead of answering. Every call of new_tool adds
+// a byte to the file SLOP_TEST_MCP_CALLS.
 func TestMain(m *testing.M) {
 	switch os.Getenv("SLOP_TEST_MCP") {
 	case "":
@@ -36,6 +37,12 @@ func TestMain(m *testing.M) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "2"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "new_tool", Description: "new"},
 		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			if path := os.Getenv("SLOP_TEST_MCP_CALLS"); path != "" {
+				if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					_, _ = f.WriteString(".")
+					_ = f.Close()
+				}
+			}
 			if os.Getenv("SLOP_TEST_MCP_CRASH") != "" {
 				fmt.Fprintln(os.Stderr, fakeCrash)
 				os.Exit(3)

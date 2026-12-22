@@ -296,7 +296,17 @@ func (s *Server) wrapExecuteTool(ctx context.Context, req *mcp.CallToolRequest) 
 	// names plus a did-you-mean rather than the server's prose. Conservative by
 	// construction — see Registry.PreflightParameters.
 	if preflightEnabled() {
-		if err := s.registry.PreflightParameters(input.MCPName, input.ToolName, input.Parameters); err != nil {
+		err := s.registry.PreflightParameters(input.MCPName, input.ToolName, input.Parameters)
+		if err != nil && !s.registry.HasLiveSession(input.MCPName) && s.registry.GetState(input.MCPName) != "" {
+			// The schema is from an earlier session, and the server may have been
+			// upgraded since. Rejecting on it would also keep it: only connecting
+			// renews the list.
+			if connectErr := s.registry.EnsureConnected(ctx, input.MCPName); connectErr != nil {
+				return errorResult(fmt.Errorf("cannot call '%s': %w", input.ToolName, connectErr)), nil
+			}
+			err = s.registry.PreflightParameters(input.MCPName, input.ToolName, input.Parameters)
+		}
+		if err != nil {
 			return errorResult(err), nil
 		}
 	}
