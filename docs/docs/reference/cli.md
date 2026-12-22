@@ -40,6 +40,7 @@ Add an MCP to configuration:
 
 ```bash
 slop-mcp mcp add <name> <command> [args...]
+slop-mcp mcp add <name> [options] -- <command> [args...]
 
 Options:
   -l, --local      Add to local config (.slop-mcp.local.kdl)
@@ -55,8 +56,11 @@ Examples:
   # Add stdio MCP
   slop-mcp mcp add math-mcp npx @anthropic/math-mcp
 
+  # A command with options that slop-mcp has too: put "--" before it
+  slop-mcp mcp add web -- uvx my-server -p 8080
+
   # Add HTTP MCP
-  slop-mcp mcp add figma -t streamable https://mcp.figma.com/mcp
+  slop-mcp mcp add figma -t streamable --url https://mcp.figma.com/mcp
 
   # Add to user config
   slop-mcp mcp add -u my-global npx my-global-mcp
