@@ -407,14 +407,18 @@ func loadConfigFile(path string, source Source) (*Config, error) {
 		return nil, err
 	}
 
-	return ParseKDLConfig(string(data), source)
+	cfg, err := ParseKDLConfig(string(data), source)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
 }
 
 // ParseKDLConfig parses KDL configuration data.
 func ParseKDLConfig(data string, source Source) (*Config, error) {
 	var kdlCfg KDLConfig
 	if err := kdl.Unmarshal([]byte(data), &kdlCfg); err != nil {
-		return nil, err
+		return nil, explainConfigError(data, err)
 	}
 
 	cfg := NewConfig()
