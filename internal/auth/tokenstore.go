@@ -38,6 +38,15 @@ type MCPToken struct {
 	ExpiresAt     time.Time `json:"expires_at,omitempty"`
 	Scope         string    `json:"scope,omitempty"`
 	TokenEndpoint string    `json:"token_endpoint,omitempty"` // For refresh token flow
+	Resource      string    `json:"resource,omitempty"`       // What the token is for, when that is not ServerURL
+}
+
+// resource returns the resource the token was issued for.
+func (t *MCPToken) resource() string {
+	if t.Resource != "" {
+		return t.Resource
+	}
+	return t.ServerURL
 }
 
 // TokenFile is the structure of the auth token file.

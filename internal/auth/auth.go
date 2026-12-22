@@ -96,25 +96,97 @@ func authServerMetaURLs(issuer string) ([]string, error) {
 	return append(urls, appended), nil
 }
 
+// protectedResource returns the server's protected resource metadata (RFC 9728),
+// from the well-known URL for its path or else from the one for its origin; the
+// MCP specification has clients try both. A server without any follows the first
+// version of the specification, in which its origin is the authorization server.
+//
+// Only a server that says it has no metadata is taken to have none. Any other
+// failure ends the login: going on could sign the user in somewhere else than the
+// metadata says. problems lists what was not there, for the error of a login that
+// fails later.
+func (f *OAuthFlow) protectedResource(ctx context.Context) (prm *oauthex.ProtectedResourceMetadata, problems []string, err error) {
+	server, err := url.Parse(f.ServerURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid server URL: %w", err)
+	}
+	origin := (&url.URL{Scheme: server.Scheme, Host: server.Host}).String()
+
+	resources := []string{f.ServerURL}
+	if f.ServerURL != origin {
+		resources = append(resources, origin)
+	}
+	for _, resource := range resources {
+		prmURL, err := wellKnownURL(resource, "/.well-known/oauth-protected-resource")
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid server URL: %w", err)
+		}
+		var answer metadataAnswer
+		prm, err := oauthex.GetProtectedResourceMetadata(ctx, prmURL, resource, answer.client())
+		if err != nil {
+			if answer.isAbsent() {
+				problems = append(problems, err.Error())
+				continue
+			}
+			return nil, nil, fmt.Errorf("failed to get protected resource metadata: %s%w", tried(problems), err)
+		}
+		if len(prm.AuthorizationServers) == 0 {
+			return nil, nil, fmt.Errorf("%sno authorization servers found in the metadata at %s", tried(problems), prmURL)
+		}
+		return prm, problems, nil
+	}
+	return &oauthex.ProtectedResourceMetadata{
+		Resource:             f.ServerURL,
+		AuthorizationServers: []string{origin},
+	}, problems, nil
+}
+
+// tried renders earlier attempts as the start of an error message.
+func tried(problems []string) string {
+	if len(problems) == 0 {
+		return ""
+	}
+	return strings.Join(problems, "; ") + "; "
+}
+
+// metadataAnswer keeps what a server answered to a metadata request; the SDK's
+// error does not tell "there is none" from other failures.
+type metadataAnswer struct {
+	status      int
+	contentType string
+}
+
+func (a *metadataAnswer) RoundTrip(req *http.Request) (*http.Response, error) {
+	*a = metadataAnswer{}
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		a.status, a.contentType = resp.StatusCode, resp.Header.Get("Content-Type")
+	}
+	return resp, err
+}
+
+func (a *metadataAnswer) client() *http.Client {
+	return &http.Client{Transport: a, Timeout: tokenHTTPClient.Timeout}
+}
+
+// isAbsent reports whether the answer means that there is no metadata: a client
+// error other than "ask again later", or the web page that some sites answer
+// every unknown path with. 401 and 403 count, as servers that protect every path
+// give them for one that does not exist.
+func (a *metadataAnswer) isAbsent() bool {
+	if a.status == http.StatusTooManyRequests || a.status == http.StatusRequestTimeout {
+		return false
+	}
+	return a.status >= 400 && a.status < 500 ||
+		a.status == http.StatusOK && strings.HasPrefix(a.contentType, "text/html")
+}
+
 // DiscoverAndAuth discovers OAuth configuration and initiates the auth flow.
 func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
-	// Step 1: Try to get protected resource metadata.
-	// Derive the RFC 9728 well-known metadata URL from the resource ID, then
-	// validate the returned metadata's resource matches f.ServerURL.
-	prmURL, err := wellKnownURL(f.ServerURL, "/.well-known/oauth-protected-resource")
+	// Step 1: Find out who authorizes access to the server.
+	prm, problems, err := f.protectedResource(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("invalid server URL: %w", err)
-	}
-	prm, err := oauthex.GetProtectedResourceMetadata(ctx, prmURL, f.ServerURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get protected resource metadata: %w", err)
-	}
-	if prm == nil {
-		return nil, fmt.Errorf("no protected resource metadata found at %s", prmURL)
-	}
-
-	if len(prm.AuthorizationServers) == 0 {
-		return nil, fmt.Errorf("no authorization servers found in metadata")
+		return nil, err
 	}
 
 	// Step 2: Get authorization server metadata.
@@ -142,7 +214,7 @@ func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
 		asmErrs = append(asmErrs, fmt.Sprintf("%s: not found", asmURL))
 	}
 	if asm == nil {
-		return nil, fmt.Errorf("failed to get auth server metadata for %s: %s", authServerURL, strings.Join(asmErrs, "; "))
+		return nil, fmt.Errorf("failed to get auth server metadata for %s: %s", authServerURL, strings.Join(append(problems, asmErrs...), "; "))
 	}
 
 	if asm.RegistrationEndpoint == "" {
@@ -176,7 +248,7 @@ func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	authURL := buildAuthURL(asm.AuthorizationEndpoint, clientID, callbackURL, f.ServerURL, state, challenge, prm.ScopesSupported)
+	authURL := buildAuthURL(asm.AuthorizationEndpoint, clientID, callbackURL, prm.Resource, state, challenge, prm.ScopesSupported)
 
 	// Step 7: Open browser
 	if err := openBrowser(authURL); err != nil {
@@ -197,7 +269,7 @@ func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
 		}
 
 		// Step 9: Exchange code for token
-		token, err := f.exchangeCode(ctx, asm.TokenEndpoint, clientID, clientSecret, code.code, callbackURL, verifier, f.ServerURL)
+		token, err := f.exchangeCode(ctx, asm.TokenEndpoint, clientID, clientSecret, code.code, callbackURL, verifier, prm.Resource)
 		if err != nil {
 			return nil, fmt.Errorf("failed to exchange code: %w", err)
 		}
@@ -213,6 +285,7 @@ func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
 			IssuedAt:      time.Now(),
 			ExpiresAt:     token.Expiry,
 			TokenEndpoint: asm.TokenEndpoint, // Store for refresh token flow
+			Resource:      prm.Resource,
 		}
 
 		// Save token
@@ -463,7 +536,7 @@ func RefreshToken(ctx context.Context, token *MCPToken, tokenEndpoint string) (*
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {token.RefreshToken},
 		"client_id":     {token.ClientID},
-		"resource":      {token.ServerURL},
+		"resource":      {token.resource()},
 	}
 
 	req, err := http.NewRequestWithContext(ctx, "POST", tokenEndpoint, strings.NewReader(data.Encode()))
@@ -496,6 +569,7 @@ func RefreshToken(ctx context.Context, token *MCPToken, tokenEndpoint string) (*
 		IssuedAt:      time.Now(),
 		Scope:         token.Scope,         // Preserve scope unless the response narrows it
 		TokenEndpoint: token.TokenEndpoint, // Preserve token endpoint
+		Resource:      token.Resource,
 	}
 	if tokenResp.Scope != "" {
 		newToken.Scope = tokenResp.Scope
