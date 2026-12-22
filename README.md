@@ -174,12 +174,12 @@ Example configuration:
 
 ```kdl
 mcp "filesystem" {
-    command "npx" "-y" "@anthropic/mcp-filesystem"
-    args "/path/to/allowed/dir"
+    command "npx"
+    args "-y" "@anthropic/mcp-filesystem" "/path/to/allowed/dir"
 }
 
 mcp "github" {
-    transport "sse"
+    type "sse"
     url "https://mcp.github.com/sse"
     // OAuth handled automatically via auth_mcp tool
 }
@@ -187,9 +187,9 @@ mcp "github" {
 
 Import existing configurations:
 
-```kdl
-import "claude-desktop"  // Import from Claude Desktop config
-import "claude-code"     // Import from Claude Code settings
+```bash
+slop-mcp mcp add-from-claude-desktop  # from Claude Desktop's config, into .slop-mcp.kdl
+slop-mcp mcp add-from-claude-code     # from Claude Code's settings, into the user config
 ```
 
 ## Quick Start

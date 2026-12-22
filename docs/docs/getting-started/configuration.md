@@ -38,7 +38,7 @@ slop-mcp mcp add --scope=local my-mcp npx my-mcp
 
 ```kdl
 mcp "my-mcp" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "my-mcp-package"
 }
@@ -51,7 +51,7 @@ For command-line MCPs that communicate via stdin/stdout:
 
 ```kdl
 mcp "filesystem" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/filesystem-mcp" "/allowed/path"
 }
@@ -62,7 +62,7 @@ For HTTP-based MCPs with streaming support:
 
 ```kdl
 mcp "figma" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.figma.com/mcp"
 }
 ```
@@ -72,7 +72,7 @@ For MCPs using SSE transport:
 
 ```kdl
 mcp "my-sse-mcp" {
-    transport "sse"
+    type "sse"
     url "https://example.com/mcp/sse"
 }
 ```
@@ -83,7 +83,7 @@ Pass environment variables to stdio MCPs:
 
 ```kdl
 mcp "my-mcp" {
-    transport "stdio"
+    type "stdio"
     command "node"
     args "server.js"
     env {
@@ -97,7 +97,7 @@ mcp "my-mcp" {
 
 ```kdl
 mcp "filesystem" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/filesystem-mcp" "/path/one" "/path/two"
 }
@@ -110,33 +110,33 @@ Here's a complete `.slop-mcp.kdl` with multiple MCPs:
 ```kdl
 // Math and calculation tools
 mcp "math-mcp" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/math-mcp"
 }
 
 // File system access (restricted paths)
 mcp "filesystem" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/filesystem-mcp" "./src" "./docs"
 }
 
 // Figma design integration
 mcp "figma" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.figma.com/mcp"
 }
 
 // Dart project management
 mcp "dart" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.dartai.com/mcp"
 }
 
 // Custom Python MCP
 mcp "my-analyzer" {
-    transport "stdio"
+    type "stdio"
     command "python"
     args "-m" "my_analyzer.server"
     env {
@@ -185,18 +185,17 @@ Add to your `.gitignore`:
 slop-mcp mcp list
 ```
 
-### Environment Variable Expansion
+### Values Are Passed Literally
 
-Environment variables in KDL values are expanded:
+There is no `${VAR}` expansion in KDL values. A server inherits the environment
+SLOP MCP runs in, so a variable that is set there needs no `env` entry. To set one
+from another variable, start the server through a shell:
 
 ```kdl
 mcp "my-mcp" {
-    transport "stdio"
-    command "node"
-    args "server.js"
-    env {
-        API_KEY "${MY_API_KEY}"  // Expands from environment
-    }
+    type "stdio"
+    command "sh"
+    args "-c" "API_KEY=\"$MY_API_KEY\" exec node server.js"
 }
 ```
 

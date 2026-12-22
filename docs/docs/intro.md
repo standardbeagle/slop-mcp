@@ -121,13 +121,13 @@ Define MCPs at project, user, or local scope using KDL config files:
 
 ```kdl
 mcp "math-mcp" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/math-mcp"
 }
 
 mcp "figma" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.figma.com/mcp"
 }
 ```

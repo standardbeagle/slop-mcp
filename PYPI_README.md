@@ -62,17 +62,18 @@ Define MCP servers in `.slop-mcp.kdl`:
 
 ```kdl
 mcp "github" {
-    transport "sse"
+    type "sse"
     url "https://mcp.github.com/sse"
 }
 
 mcp "jira" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.atlassian.com/v2/mcp"
 }
 
 mcp "lci" {
-    command "lci" "mcp"
+    command "lci"
+    args "mcp"
 }
 ```
 

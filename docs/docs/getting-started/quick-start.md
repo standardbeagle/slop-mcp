@@ -18,7 +18,7 @@ This creates a `.slop-mcp.kdl` file in your current directory:
 
 ```kdl
 mcp "everything" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "-y" "@anthropic/everything-mcp"
 }
