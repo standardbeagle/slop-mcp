@@ -210,6 +210,7 @@ func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
 			AccessToken:   token.AccessToken,
 			RefreshToken:  token.RefreshToken,
 			TokenType:     token.TokenType,
+			IssuedAt:      time.Now(),
 			ExpiresAt:     token.Expiry,
 			TokenEndpoint: asm.TokenEndpoint, // Store for refresh token flow
 		}
@@ -492,6 +493,7 @@ func RefreshToken(ctx context.Context, token *MCPToken, tokenEndpoint string) (*
 		ClientSecret:  token.ClientSecret,
 		AccessToken:   tokenResp.AccessToken,
 		TokenType:     tokenResp.TokenType,
+		IssuedAt:      time.Now(),
 		Scope:         token.Scope,         // Preserve scope unless the response narrows it
 		TokenEndpoint: token.TokenEndpoint, // Preserve token endpoint
 	}
