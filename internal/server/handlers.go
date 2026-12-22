@@ -903,18 +903,12 @@ func (s *Server) handleGetMetadata(
 		}
 	}
 
-	allMetadata := s.registry.GetMetadata(ctx)
-
-	// Filter by MCP name if specified
-	metadata := allMetadata
+	// Ask only the MCP in question: the others may be slow, and are not wanted.
+	var names []string
 	if input.MCPName != "" {
-		metadata = make([]registry.MCPMetadata, 0)
-		for _, m := range allMetadata {
-			if m.Name == input.MCPName {
-				metadata = append(metadata, m)
-			}
-		}
+		names = []string{input.MCPName}
 	}
+	metadata := s.registry.GetMetadata(ctx, names...)
 
 	// Filter by tool name if specified
 	if input.ToolName != "" {
