@@ -133,10 +133,16 @@ func TestEnsureConnected_CancelDuringToolList(t *testing.T) {
 	})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	testOver := make(chan struct{})
+	ending := make(chan struct{})
 	var onceDelete sync.Once
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method == http.MethodDelete {
-			onceDelete.Do(func() { <-testOver })
+			first := false
+			onceDelete.Do(func() { first = true })
+			if first {
+				close(ending)
+				<-testOver
+			}
 		}
 		handler.ServeHTTP(w, req)
 	}))
@@ -159,6 +165,7 @@ func TestEnsureConnected_CancelDuringToolList(t *testing.T) {
 		t.Fatal("the cancelled call waits for the server to end the session")
 	}
 	assert.Equal(t, StateConfigured, r.GetState("srv"))
+	<-ending
 
 	require.NoError(t, r.EnsureConnected(context.Background(), "srv"))
 	assert.Equal(t, []string{"tool"}, toolNames(r, "srv"))
