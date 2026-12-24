@@ -893,10 +893,10 @@ func (s *Server) handleGetMetadata(
 	req *mcp.CallToolRequest,
 	input GetMetadataInput,
 ) (*mcp.CallToolResult, GetMetadataOutput, error) {
-	// If a specific MCP is requested and it's cached, connect it first
-	// so we can fetch prompts, resources, etc.
+	// If a specific MCP is requested and it's cached or lost its session,
+	// connect it first so we can fetch prompts, resources, etc.
 	if input.MCPName != "" {
-		if state := s.registry.GetState(input.MCPName); state == registry.StateCached {
+		if state := s.registry.GetState(input.MCPName); state == registry.StateCached || state == registry.StateError {
 			if err := s.registry.EnsureConnected(ctx, input.MCPName); err != nil {
 				s.logger.Debug("failed to lazy-connect for metadata", "mcp_name", input.MCPName, "error", err)
 			}

@@ -1493,8 +1493,9 @@ func (r *Registry) GetMetadata(ctx context.Context) []MCPMetadata {
 			Source: state.config.Source.String(),
 		}}
 
-		// For cached MCPs, return tools from index (without connecting)
-		if state.state == StateCached {
+		// Without a session the index has the tools: from the cache, or from the
+		// session that was lost.
+		if state.state == StateCached || state.state == StateError {
 			snap.meta.Tools = r.loadIndex().GetAllForMCP(name)
 		}
 
