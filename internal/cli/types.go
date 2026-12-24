@@ -85,6 +85,7 @@ type ToolResult struct {
 	ExitCode int    `json:"exit_code"`
 	Duration int64  `json:"duration_ms"`
 	Error    string `json:"error,omitempty"`
+	Note     string `json:"note,omitempty"`
 }
 
 // GetTimeout returns the timeout duration, defaulting to 30 seconds.

@@ -20,6 +20,7 @@ type Registry struct {
 	tools    map[string]*ToolConfig
 	executor *Executor
 	mu       sync.RWMutex
+	shutdown context.Context // see StopWith
 }
 
 // NewRegistry creates a new CLI tool registry.
@@ -27,7 +28,17 @@ func NewRegistry() *Registry {
 	return &Registry{
 		tools:    make(map[string]*ToolConfig),
 		executor: NewExecutor(""),
+		shutdown: context.Background(),
 	}
+}
+
+// StopWith ends the tools that are running when ctx ends. A call's own context
+// does not end with the server, and a tool, in a process group of its own, does
+// not get the signal that stops the server.
+func (r *Registry) StopWith(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.shutdown = ctx
 }
 
 // KDLFile represents the structure of a CLI tools KDL file.
@@ -165,6 +176,13 @@ func (r *Registry) Execute(ctx context.Context, name string, params map[string]a
 	if tool == nil {
 		return nil, fmt.Errorf("CLI tool not found: %s", name)
 	}
+
+	r.mu.RLock()
+	shutdown := r.shutdown
+	r.mu.RUnlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(shutdown, cancel)()
 
 	return r.executor.Execute(ctx, tool, params)
 }
