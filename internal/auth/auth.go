@@ -248,12 +248,19 @@ func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	authURL := buildAuthURL(asm.AuthorizationEndpoint, clientID, callbackURL, prm.Resource, state, challenge, prm.ScopesSupported)
+	authURL, err := buildAuthURL(asm.AuthorizationEndpoint, clientID, callbackURL, prm.Resource, state, challenge, prm.ScopesSupported)
+	if err != nil {
+		return nil, err
+	}
 
 	// Step 7: Open browser
+	// The URL is always printed: over SSH or without a desktop the opener starts
+	// and then shows nothing, and there is no telling from here.
+	// stderr: stdout is reserved for MCP JSON-RPC protocol
 	if err := openBrowser(authURL); err != nil {
-		// stderr: stdout is reserved for MCP JSON-RPC protocol
-		fmt.Fprintf(os.Stderr, "Please open this URL in your browser:\n%s\n", authURL)
+		fmt.Fprintf(os.Stderr, "Could not open a browser (%v). Open this URL to sign in:\n%s\n", err, authURL)
+	} else {
+		fmt.Fprintf(os.Stderr, "Opening your browser. If nothing happens, open this URL to sign in:\n%s\n", authURL)
 	}
 
 	// Step 8: Wait for callback
@@ -296,10 +303,23 @@ func (f *OAuthFlow) DiscoverAndAuth(ctx context.Context) (*AuthResult, error) {
 		return &AuthResult{Token: mcpToken}, nil
 
 	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(5 * time.Minute):
-		return nil, fmt.Errorf("authorization timeout")
+		return nil, f.noAnswer(ctx.Err())
+	case <-time.After(loginTimeout):
+		return nil, f.noAnswer(fmt.Errorf("timed out after %s", loginTimeout))
 	}
+}
+
+// loginTimeout is how long a login waits for the user.
+const loginTimeout = 5 * time.Minute
+
+// noAnswer is the error of a login that ended without an answer from the
+// browser. A client that starts slop-mcp rarely shows its stderr, so the user may
+// never have seen the URL; a terminal shows it. The name stays out of the command:
+// it can hold anything, and the command is there to be pasted into a shell.
+func (f *OAuthFlow) noAnswer(why error) error {
+	return fmt.Errorf("no answer from the browser for MCP %q (%w). If none opened, run `slop-mcp mcp auth login NAME` with its name "+
+		"in a terminal on this machine, which prints the sign-in URL, and then reconnect the MCP. "+
+		"That command only knows MCPs from a config file: add one that was registered in memory with `slop-mcp mcp add` first", f.ServerName, why)
 }
 
 func (f *OAuthFlow) registerClient(ctx context.Context, endpoint, redirectURI string) (*oauthex.ClientRegistrationResponse, error) {
@@ -489,7 +509,11 @@ func generateState() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func buildAuthURL(endpoint, clientID, redirectURI, resource, state, challenge string, scopes []string) string {
+func buildAuthURL(endpoint, clientID, redirectURI, resource, state, challenge string, scopes []string) (string, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("invalid authorization endpoint: %w", err)
+	}
 	v := url.Values{
 		"response_type":         {"code"},
 		"client_id":             {clientID},
@@ -502,7 +526,13 @@ func buildAuthURL(endpoint, clientID, redirectURI, resource, state, challenge st
 	if len(scopes) > 0 {
 		v.Set("scope", strings.Join(scopes, " "))
 	}
-	return endpoint + "?" + v.Encode()
+	// The endpoint may have a query of its own, which must be kept as it is
+	// (RFC 6749, section 3.1).
+	if u.RawQuery != "" {
+		u.RawQuery += "&"
+	}
+	u.RawQuery += v.Encode()
+	return u.String(), nil
 }
 
 func openBrowser(url string) error {
@@ -523,7 +553,12 @@ func openBrowser(url string) error {
 		return fmt.Errorf("unsupported platform")
 	}
 
-	return exec.Command(cmd, args...).Start()
+	opener := exec.Command(cmd, args...)
+	if err := opener.Start(); err != nil {
+		return err
+	}
+	go func() { _ = opener.Wait() }() // or it stays behind as a zombie
+	return nil
 }
 
 // RefreshToken refreshes an expired token.
