@@ -704,7 +704,7 @@ func isSlopMCP(name string, mcp config.MCPConfig) bool {
 			if version := strings.IndexAny(pkg, "@=<>~!["); version >= 0 {
 				pkg = pkg[:version]
 			}
-			return pkg == "slop-mcp"
+			return strings.ReplaceAll(pkg, "_", "-") == "slop-mcp" // PyPI reads them as one
 		}
 	}
 	return false

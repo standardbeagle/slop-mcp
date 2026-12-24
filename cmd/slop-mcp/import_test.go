@@ -15,6 +15,7 @@ func TestSelectImports_LeavesOutSlopMCPItself(t *testing.T) {
 		"windows":  {Command: `C:\Tools\slop-mcp.exe`},
 		"npx":      {Command: "npx", Args: []string{"-y", "@standardbeagle/slop-mcp@latest", "serve"}},
 		"uvx":      {Command: "uvx", Args: []string{"slop-mcp"}},
+		"uvx_":     {Command: "uvx", Args: []string{"slop_mcp"}},
 		"cmd":      {Command: "cmd", Args: []string{"/c", "npx", "-y", "@standardbeagle/slop-mcp", "serve"}},
 		"uv":       {Command: "uv", Args: []string{"tool", "run", "slop-mcp==0.15.0"}},
 		"python":   {Command: "uvx", Args: []string{"--python", "3.12", "--from", "slop-mcp==0.15.0", "slop-mcp"}},
