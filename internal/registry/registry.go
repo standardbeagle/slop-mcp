@@ -1850,33 +1850,49 @@ func (r *Registry) createParameterError(mcpName, toolName, originalError string,
 	}
 }
 
-// Close closes all MCP connections and stops background health checks.
+// Close closes all MCP connections. The client may kill this process a few
+// seconds after it closes stdin, and one slow server can take 15 s to close, so
+// all sessions close at the same time: a server whose turn never comes would
+// stay behind. Nothing holds the registry lock while they do.
 func (r *Registry) Close() error {
 	// Stop background health check first (uses its own lock)
 	r.StopBackgroundHealthCheck()
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	// Mark closed so any connect that is dialing outside the lock right now will
 	// refuse to install its session when it reaches the install critical section.
 	r.closed = true
-
-	var lastErr error
-	for name, conn := range r.connections {
-		if err := conn.session.Close(); err != nil {
-			lastErr = err
-			// Debug level: subprocess exit codes during shutdown are expected
-			r.logger.Debug("error closing MCP", "mcp_name", name, "error", err)
-		}
-		// Reflect teardown in state so post-Close Status/List do not report a
-		// healthy, connected registry.
+	connections := r.connections
+	r.connections = make(map[string]*mcpConnection)
+	// Reflect teardown in state so post-Close Status/List do not report a
+	// healthy, connected registry.
+	for name := range connections {
 		if st, ok := r.states[name]; ok {
 			st.state = StateDisconnected
 		}
 	}
-	r.connections = make(map[string]*mcpConnection)
-	return lastErr
+	r.mu.Unlock()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, len(connections))
+	for name, conn := range connections {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := conn.session.Close(); err != nil {
+				// Debug level: subprocess exit codes during shutdown are expected
+				r.logger.Debug("error closing MCP", "mcp_name", name, "error", err)
+				errs <- fmt.Errorf("close MCP %s: %w", name, err)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	var all []error
+	for err := range errs {
+		all = append(all, err)
+	}
+	return errors.Join(all...)
 }
 
 // GetConfigs returns the configs of all currently connected MCPs.
