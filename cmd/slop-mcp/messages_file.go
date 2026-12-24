@@ -91,6 +91,10 @@ func (r *messageReader) read() []string {
 	if r.file == nil {
 		return nil
 	}
+	// Someone emptied the file: a user, or a monitor of an older slop-mcp.
+	if info, err := r.file.Stat(); err == nil && info.Size() < r.offset {
+		r.offset = 0
+	}
 	data, _ := io.ReadAll(io.NewSectionReader(r.file, r.offset, math.MaxInt64-r.offset))
 	data = data[:bytes.LastIndexByte(data, '\n')+1]
 	r.offset += int64(len(data))

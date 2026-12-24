@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -49,6 +50,18 @@ func TestMonitor_FileMadeAfterStart(t *testing.T) {
 	wantLines(t, "a monitor without a file", r)
 	send(t, path, "one")
 	wantLines(t, "the monitor", r, "one")
+}
+
+func TestMonitor_EmptiedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages")
+	send(t, path, "a long message from before")
+	r := newMessageReader(path)
+	defer r.close()
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	send(t, path, "after")
+	wantLines(t, "the monitor", r, "after")
 }
 
 // The file fills up and is replaced between two looks at it.
