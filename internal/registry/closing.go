@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -24,7 +25,46 @@ var errDisconnected = errors.New("the server was disconnected")
 type callSet struct {
 	mu      sync.Mutex
 	stops   map[*context.CancelCauseFunc]struct{}
+	begun   int       // calls so far
+	owing   bool      // a call began since the last answer to a call or ping
+	since   time.Time // the last answer, or the first call after it if none was running
+	idle    time.Time // when the last call ended
 	stopped bool
+}
+
+// maxBusy is how long calls excuse a server that answers nothing at all.
+const maxBusy = 30 * time.Minute
+
+// callActivity tells whether a server had work between two looks at it.
+type callActivity struct{ running, begun int }
+
+func (s *callSet) activity() callActivity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return callActivity{running: len(s.stops), begun: s.begun}
+}
+
+// busySince tells whether the server has had work since the given look at it
+// and has not gone without an answer for maxBusy since it was asked.
+func (s *callSet) busySince(before callActivity) bool {
+	now := s.activity()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return (before.running > 0 || now != before) && time.Since(s.since) < maxBusy
+}
+
+// isAnswer tells whether an error came from the server. The SDK reports a request
+// that did not get through, or got an HTTP error, with a code of its own.
+func isAnswer(err error) bool {
+	const rejectedByTransport = -32005
+	var rpcErr *jsonrpc.Error
+	return errors.As(err, &rpcErr) && rpcErr.Code != rejectedByTransport
+}
+
+func (s *callSet) gotAnswer() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.owing, s.since = false, time.Now()
 }
 
 // begin returns the context for a new call and the function to end it with. The
@@ -40,10 +80,20 @@ func (s *callSet) begin(ctx context.Context) (context.Context, func()) {
 	if s.stops == nil {
 		s.stops = make(map[*context.CancelCauseFunc]struct{})
 	}
+	if len(s.stops) == 0 { // a pause is not time without an answer
+		if s.owing {
+			s.since = s.since.Add(time.Since(s.idle))
+		} else {
+			s.since = time.Now()
+		}
+	}
+	s.owing = true
 	s.stops[key] = struct{}{}
+	s.begun++
 	return ctx, func() {
 		s.mu.Lock()
 		delete(s.stops, key)
+		s.idle = time.Now()
 		s.mu.Unlock()
 		cancel(nil)
 	}

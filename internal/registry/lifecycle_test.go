@@ -118,7 +118,7 @@ func TestEnsureConnected_RaceWithStateMutation(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 200; i++ {
-			r.updateHealthState("race-mcp", HealthStatusUnhealthy, time.Now(), nil)
+			r.updateHealthState("race-mcp", nil, HealthStatusUnhealthy, time.Now(), nil)
 			_ = r.Status()
 			_ = r.GetState("race-mcp")
 		}

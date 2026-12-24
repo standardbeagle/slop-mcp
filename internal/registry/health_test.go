@@ -130,7 +130,7 @@ func TestRegistryUpdateHealthState(t *testing.T) {
 
 	// Update health state
 	checkTime := time.Now()
-	r.updateHealthState("test-mcp", HealthStatusHealthy, checkTime, nil)
+	r.updateHealthState("test-mcp", nil, HealthStatusHealthy, checkTime, nil)
 
 	status, lastCheck, err := r.GetHealthStatus("test-mcp")
 	assert.Equal(t, HealthStatusHealthy, status)
@@ -150,7 +150,7 @@ func TestRegistryUpdateHealthState_Unhealthy(t *testing.T) {
 	// Update health state with error
 	checkTime := time.Now()
 	testErr := assert.AnError
-	r.updateHealthState("test-mcp", HealthStatusUnhealthy, checkTime, testErr)
+	r.updateHealthState("test-mcp", nil, HealthStatusUnhealthy, checkTime, testErr)
 
 	status, lastCheck, err := r.GetHealthStatus("test-mcp")
 	assert.Equal(t, HealthStatusUnhealthy, status)
@@ -162,7 +162,7 @@ func TestRegistryUpdateHealthState_NonexistentMCP(t *testing.T) {
 	r := New()
 
 	// Should not panic when updating nonexistent MCP
-	r.updateHealthState("nonexistent", HealthStatusHealthy, time.Now(), nil)
+	r.updateHealthState("nonexistent", nil, HealthStatusHealthy, time.Now(), nil)
 
 	status, _, _ := r.GetHealthStatus("nonexistent")
 	assert.Equal(t, HealthStatusUnknown, status)
@@ -179,7 +179,7 @@ func TestRegistryStatusIncludesHealthInfo(t *testing.T) {
 
 	// Update health state
 	checkTime := time.Now()
-	r.updateHealthState("test-mcp", HealthStatusHealthy, checkTime, nil)
+	r.updateHealthState("test-mcp", nil, HealthStatusHealthy, checkTime, nil)
 
 	status := r.Status()
 	require.Len(t, status, 1)

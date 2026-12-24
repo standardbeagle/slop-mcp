@@ -199,6 +199,7 @@ const (
 	HealthStatusUnknown   HealthStatus = "unknown"   // Never checked
 	HealthStatusHealthy   HealthStatus = "healthy"   // Last ping succeeded
 	HealthStatusUnhealthy HealthStatus = "unhealthy" // Last ping failed
+	HealthStatusBusy      HealthStatus = "busy"      // No answer to the last ping while a call was running
 )
 
 // MCPFullStatus includes state and error information for all MCPs.
@@ -279,6 +280,7 @@ type Registry struct {
 	metadataTimeout   time.Duration             // defaultMetadataTimeout, shorter in tests
 	closeWait         time.Duration             // defaultCloseWait, shorter in tests
 	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
+	pingTimeout       time.Duration             // DefaultHealthCheckTimeout, shorter in tests
 }
 
 // newRegistry initialises a Registry and seeds the atomic index pointer.
@@ -287,6 +289,7 @@ func newRegistry(r *Registry) *Registry {
 	r.metadataTimeout = defaultMetadataTimeout
 	r.closeWait = defaultCloseWait
 	r.failed = make(map[*mcpConnection]string)
+	r.pingTimeout = DefaultHealthCheckTimeout
 	return r
 }
 
@@ -1275,46 +1278,61 @@ func (r *Registry) healthCheckOne(ctx context.Context, name string) HealthCheckR
 	if !ok {
 		result.Status = HealthStatusUnhealthy
 		result.Error = "MCP not connected"
-		r.updateHealthState(name, HealthStatusUnhealthy, checkTime, fmt.Errorf("MCP not connected"))
+		r.updateHealthState(name, nil, HealthStatusUnhealthy, checkTime, fmt.Errorf("MCP not connected"))
 		return result
 	}
 
 	// Create a context with health check timeout
-	pingCtx, cancel := context.WithTimeout(ctx, DefaultHealthCheckTimeout)
+	pingCtx, cancel := context.WithTimeout(ctx, r.pingTimeout)
 	defer cancel()
 
 	// Perform ping
+	before := conn.calls.activity()
 	start := time.Now()
 	err := conn.session.Ping(pingCtx, &mcp.PingParams{})
 	elapsed := time.Since(start)
 
 	result.ResponseTime = elapsed.String()
 
-	if err != nil {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		// The caller gave up, which says nothing about the server.
+		result.Status = HealthStatusUnknown
+		result.Error = err.Error()
+	case err != nil && pingCtx.Err() != nil && conn.calls.busySince(before):
+		// Many servers do one thing at a time, and answer a ping after the call
+		// they are working on. Closing the session would lose that call's result.
+		result.Status = HealthStatusBusy
+		result.Error = fmt.Sprintf("no answer within %s while a tool call was running; the connection is kept", r.pingTimeout)
+		r.updateHealthState(name, conn, HealthStatusBusy, checkTime, nil)
+		r.logger.Debug("health check: server is busy", "mcp_name", name, "response_time", elapsed)
+	case err != nil:
 		result.Status = HealthStatusUnhealthy
 		result.Error = err.Error()
-		r.updateHealthState(name, HealthStatusUnhealthy, checkTime, err)
+		r.updateHealthState(name, conn, HealthStatusUnhealthy, checkTime, err)
 		// A failed ping means the session is unusable: demote to StateError and
 		// drop it so the background loop (or the next lazy call) reconnects,
 		// instead of leaving a dead session parked in StateConnected forever.
 		r.markConnectionFailed(ctx, name, conn, fmt.Errorf("health check ping failed: %w", err))
 		// Debug level: health status stored in state for status queries
 		r.logger.Debug("health check failed", "mcp_name", name, "error", err, "response_time", elapsed)
-	} else {
+	default:
+		conn.calls.gotAnswer()
 		result.Status = HealthStatusHealthy
-		r.updateHealthState(name, HealthStatusHealthy, checkTime, nil)
+		r.updateHealthState(name, conn, HealthStatusHealthy, checkTime, nil)
 		r.logger.Debug("health check passed", "mcp_name", name, "response_time", elapsed)
 	}
 
 	return result
 }
 
-// updateHealthState updates the health check state for an MCP.
-func (r *Registry) updateHealthState(name string, status HealthStatus, checkedAt time.Time, err error) {
+// updateHealthState updates the health check state for an MCP, unless conn, which
+// was checked (nil if there was none), has been replaced.
+func (r *Registry) updateHealthState(name string, conn *mcpConnection, status HealthStatus, checkedAt time.Time, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if state, ok := r.states[name]; ok {
+	if state, ok := r.states[name]; ok && r.connections[name] == conn {
 		state.healthStatus = status
 		state.lastHealthCheck = checkedAt
 		state.healthError = err
@@ -1811,6 +1829,7 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 		Arguments: args,
 	})
 	if err == nil {
+		conn.calls.gotAnswer()
 		return result, nil
 	}
 	if ctx.Err() == nil && errors.Is(context.Cause(callCtx), errDisconnected) {
@@ -1826,6 +1845,9 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 			conn.closeFailed(ctx) // another call noticed first; its stderr is wanted here too
 		}
 		return nil, conn.stderr.explain(fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err))
+	}
+	if isAnswer(err) {
+		conn.calls.gotAnswer()
 	}
 	return nil, r.callError(mcpName, toolName, err)
 }
