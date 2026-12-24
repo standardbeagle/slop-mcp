@@ -34,55 +34,75 @@ func (c *slowConnection) Close() error {
 	return c.Connection.Close()
 }
 
+// connectSlowServer adds a connected MCP and returns a channel that hears when
+// its session starts to close.
+func connectSlowServer(t *testing.T, r *Registry, name string, release <-chan struct{}) <-chan struct{} {
+	t.Helper()
+	cfg := config.MCPConfig{Name: name, Command: name}
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+	server := mcp.NewServer(&mcp.Implementation{Name: name, Version: "1"}, nil)
+	_, err := server.Connect(context.Background(), serverSide, nil)
+	require.NoError(t, err)
+	closing := make(chan struct{}, 10) // the SDK may close one connection twice
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(context.Background(), slowTransport{clientSide, closing, release}, nil)
+	require.NoError(t, err)
+	r.SetConfigured(cfg)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.connections[name] = &mcpConnection{session: session, config: cfg}
+	r.states[name].state = StateConnected
+	return closing
+}
+
 // The client may kill slop-mcp while the first server is still closing, so the
 // others must be closing by then too, and Status must answer meanwhile.
 func TestClose_SlowServerHoldsNothingUp(t *testing.T) {
 	r, _ := newTestRegistryWithCache(t)
-	names := []string{"a", "b", "c"}
-	closing := make(chan struct{}, 10*len(names)) // the SDK may close one connection twice
 	release := make(chan struct{})
-	for _, name := range names {
-		cfg := config.MCPConfig{Name: name, Command: name}
-		serverSide, clientSide := mcp.NewInMemoryTransports()
-		server := mcp.NewServer(&mcp.Implementation{Name: name, Version: "1"}, nil)
-		_, err := server.Connect(context.Background(), serverSide, nil)
-		require.NoError(t, err)
-		own := make(chan struct{}, 10)
-		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-		session, err := client.Connect(context.Background(), slowTransport{clientSide, own, release}, nil)
-		require.NoError(t, err)
-		go func() {
-			<-own
-			closing <- struct{}{}
-		}()
-		r.SetConfigured(cfg)
-		r.mu.Lock()
-		r.connections[name] = &mcpConnection{session: session, config: cfg}
-		r.states[name].state = StateConnected
-		r.mu.Unlock()
+	var closing []<-chan struct{}
+	for _, name := range []string{"a", "b", "c"} {
+		closing = append(closing, connectSlowServer(t, r, name, release))
 	}
 
 	closed := make(chan error, 1)
 	go func() { closed <- r.Close() }()
 
 	timeout := time.After(20 * time.Second)
-	for i := range names {
+	for _, c := range closing {
 		select {
-		case <-closing:
+		case <-c:
 		case <-timeout:
 			close(release)
-			t.Fatalf("only %d of %d servers are closing while the first one takes its time", i, len(names))
+			t.Fatal("a server waits for another one to close first")
 		}
 	}
 	status := make(chan []MCPFullStatus, 1)
 	go func() { status <- r.Status() }()
 	select {
 	case s := <-status:
-		assert.Len(t, s, len(names))
+		assert.Len(t, s, len(closing))
 	case <-timeout:
 		t.Error("Status waits for the servers to close")
 	}
 
 	close(release)
 	require.NoError(t, <-closed)
+}
+
+// A server that never finishes closing must not keep slop-mcp alive.
+func TestClose_GivesUpOnAServerThatNeverCloses(t *testing.T) {
+	r, _ := newTestRegistryWithCache(t)
+	release := make(chan struct{})
+	defer close(release)
+	connectSlowServer(t, r, "stuck", release)
+
+	closed := make(chan error, 1)
+	go func() { closed <- r.closeWithin(time.Millisecond) }()
+	select {
+	case err := <-closed:
+		assert.ErrorContains(t, err, "stuck")
+	case <-time.After(20 * time.Second):
+		t.Fatal("Close waits for good")
+	}
 }

@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1855,6 +1857,12 @@ func (r *Registry) createParameterError(mcpName, toolName, originalError string,
 // all sessions close at the same time: a server whose turn never comes would
 // stay behind. Nothing holds the registry lock while they do.
 func (r *Registry) Close() error {
+	return r.closeWithin(20 * time.Second)
+}
+
+// closeWithin is Close with a limit: an HTTP server that does not answer the
+// end of its session would keep this process alive for good.
+func (r *Registry) closeWithin(limit time.Duration) error {
 	// Stop background health check first (uses its own lock)
 	r.StopBackgroundHealthCheck()
 
@@ -1873,26 +1881,32 @@ func (r *Registry) Close() error {
 	}
 	r.mu.Unlock()
 
-	var wg sync.WaitGroup
-	errs := make(chan error, len(connections))
+	type result struct {
+		name string
+		err  error
+	}
+	results := make(chan result, len(connections)) // room for the late ones
 	for name, conn := range connections {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := conn.session.Close(); err != nil {
+		go func() { results <- result{name, conn.session.Close()} }()
+	}
+
+	var errs []error
+	timeout := time.After(limit)
+	for len(connections) > 0 {
+		select {
+		case res := <-results:
+			delete(connections, res.name)
+			if res.err != nil {
 				// Debug level: subprocess exit codes during shutdown are expected
-				r.logger.Debug("error closing MCP", "mcp_name", name, "error", err)
-				errs <- fmt.Errorf("close MCP %s: %w", name, err)
+				r.logger.Debug("error closing MCP", "mcp_name", res.name, "error", res.err)
+				errs = append(errs, fmt.Errorf("close MCP %s: %w", res.name, res.err))
 			}
-		}()
+		case <-timeout:
+			names := slices.Sorted(maps.Keys(connections))
+			return errors.Join(append(errs, fmt.Errorf("still closing after %s: %s", limit, strings.Join(names, ", ")))...)
+		}
 	}
-	wg.Wait()
-	close(errs)
-	var all []error
-	for err := range errs {
-		all = append(all, err)
-	}
-	return errors.Join(all...)
+	return errors.Join(errs...)
 }
 
 // GetConfigs returns the configs of all currently connected MCPs.
