@@ -722,6 +722,22 @@ func (r *Registry) Connect(ctx context.Context, cfg config.MCPConfig) error {
 	return r.connectLocked(ctx, cfg)
 }
 
+// afterCancel returns the state to go back to when a connect attempt that began
+// in s was given up by its caller. An MCP that was between connections, or
+// waited for a login, becomes configured, so that the next call connects it: no
+// call connects from those states, and the caller may just have logged in.
+func (s mcpState) afterCancel(cfg config.MCPConfig) *mcpState {
+	switch s.state {
+	case StateConnected: // its session was not replaced
+		return &s
+	case StateCached, StateError:
+	default:
+		s.state, s.err = StateConfigured, nil
+	}
+	s.config = cfg
+	return &s
+}
+
 // connectLocked performs the actual connection. Callers must hold the per-MCP
 // connect mutex. The registry lock is only held for short, panic-safe state
 // and map updates; all network I/O (OAuth refresh, transport connect, tool
@@ -732,8 +748,10 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	// attempts since the last successful connect and is reset on success.
 	r.mu.Lock()
 	prevAttempts := 0
+	before := mcpState{state: StateConfigured}
 	if s, ok := r.states[cfg.Name]; ok {
 		prevAttempts = s.reconnectAttempts
+		before = *s
 	}
 	r.states[cfg.Name] = &mcpState{
 		config:            cfg,
@@ -744,6 +762,15 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 
 	// Helper to set error state
 	setError := func(err error, state MCPState) error {
+		// The caller gave up, which says nothing about the server. Recording a
+		// failure would refuse every other caller for ErrorRetryInterval. A
+		// deadline is different: the server had its time and did not answer.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			r.mu.Lock()
+			r.states[cfg.Name] = before.afterCancel(cfg)
+			r.mu.Unlock()
+			return err
+		}
 		r.mu.Lock()
 		r.states[cfg.Name] = &mcpState{
 			config:            cfg,
@@ -842,6 +869,17 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	indexCtx, indexCancel := context.WithTimeout(ctx, timeout)
 	defer indexCancel()
 	tools, indexErr := fetchTools(indexCtx, cfg.Name, session)
+	if indexErr != nil && ctx.Err() != nil {
+		// Nothing lists the tools again once the MCP is connected, so this session
+		// is of no use. Closing it can hang as the listing did, and every later
+		// call to this MCP waits for us.
+		go func() {
+			if cerr := session.Close(); cerr != nil {
+				r.logger.Debug("closing session of an abandoned connect", "mcp_name", cfg.Name, "error", cerr)
+			}
+		}()
+		return setError(fmt.Errorf("failed to connect to MCP %s: %w", cfg.Name, indexErr), StateError)
+	}
 	if indexErr != nil {
 		r.logger.Warn("failed to index tools", "mcp_name", cfg.Name, "error", indexErr)
 	} else {

@@ -1,0 +1,61 @@
+// UNPROTECTED VARIANT of ../cancelled-connect-race.kdl: the cancel is recorded as a server failure.
+// `statewalk check` must report `healthy-server-refuses-nobody` broken.
+model "unprotected-cancelled-connect-race"
+fixture "one-configured-mcp"
+
+actor "slop" role="slop"
+
+machine "Mcp" {
+    state "Configured" initial=#true terminal=#true observe="no connection; the next call connects"
+    state "Connecting" observe="an attempt is running"
+    state "Connected" terminal=#true observe="a session is live"
+    state "Error" terminal=#true observe="calls are refused for ErrorRetryInterval"
+    instance "m"
+
+    action "answer" environment=#true description="the server finishes its start" {
+        move from="Connecting" to="Connected"
+        roles "slop"
+        effect instance="a" from="Waiting" to="Served"
+    }
+}
+
+machine "First" {
+    state "Idle" initial=#true observe="has not called"
+    state "Waiting" observe="its call started the attempt"
+    state "Served" terminal=#true observe="its call went through"
+    state "GaveUp" terminal=#true observe="it cancelled while the server was starting"
+    instance "a"
+
+    action "call" environment=#true description="EnsureConnected starts an attempt" {
+        move from="Idle" to="Waiting"
+        roles "slop"
+        requires "m is Configured" bound=#true
+        effect instance="m" from="Configured" to="Connecting"
+    }
+    action "cancel" environment=#true description="the attempt's error is recorded as the server's" {
+        move from="Waiting" to="GaveUp"
+        roles "slop"
+        effect instance="m" from="Connecting" to="Error"
+    }
+}
+
+machine "Second" {
+    state "Idle" initial=#true terminal=#true observe="has not called"
+    state "Served" terminal=#true observe="its call went through"
+    state "Refused" terminal=#true observe="its call was refused without asking the server"
+    instance "b"
+
+    action "call" environment=#true description="calls once the first attempt is over; connects if needed" {
+        move from="Idle" to="Served"
+        roles "slop"
+        requires "m in (Configured, Connected) and a in (Served, GaveUp)" bound=#true
+        effect instance="m" from="Configured" to="Connected"
+    }
+    action "refused" environment=#true description="calls inside ErrorRetryInterval" {
+        move from="Idle" to="Refused"
+        roles "slop"
+        requires "m is Error" bound=#true
+    }
+}
+
+invariant "healthy-server-refuses-nobody" "count(Second, Refused) == 0"
