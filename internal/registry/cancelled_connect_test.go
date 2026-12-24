@@ -106,7 +106,8 @@ func cancelledReconnect(t *testing.T, before MCPState) {
 }
 
 // The caller gives up when the server has connected and is listing its tools.
-// Keeping that session would leave the MCP connected without any tools.
+// Keeping that session would leave the MCP connected without any tools. The
+// server does not answer the session's end either, which must hold up nobody.
 func TestEnsureConnected_CancelDuringToolList(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	listing := make(chan struct{})
@@ -130,8 +131,17 @@ func TestEnsureConnected_CancelDuringToolList(t *testing.T) {
 			return next(ctx, method, req)
 		}
 	})
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	testOver := make(chan struct{})
+	var onceDelete sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodDelete {
+			onceDelete.Do(func() { <-testOver })
+		}
+		handler.ServeHTTP(w, req)
+	}))
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(testOver) })
 	r, _ := newTestRegistryWithCache(t)
 	defer r.Close()
 	r.SetConfigured(config.MCPConfig{Name: "srv", Type: "http", URL: srv.URL, Timeout: "20s"})
@@ -142,7 +152,12 @@ func TestEnsureConnected_CancelDuringToolList(t *testing.T) {
 	go func() { done <- r.EnsureConnected(ctx, "srv") }()
 	<-listing
 	cancel()
-	require.Error(t, <-done)
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the cancelled call waits for the server to end the session")
+	}
 	assert.Equal(t, StateConfigured, r.GetState("srv"))
 
 	require.NoError(t, r.EnsureConnected(context.Background(), "srv"))
@@ -150,15 +165,15 @@ func TestEnsureConnected_CancelDuringToolList(t *testing.T) {
 }
 
 // A server that does not answer in the time its caller had did fail.
-func TestEnsureConnected_DeadlineIsAFailure(t *testing.T) {
+func TestConnect_DeadlineIsAFailure(t *testing.T) {
 	cfg, _, answer := startingServer(t)
+	close(answer)
 	r, _ := newTestRegistryWithCache(t)
 	defer r.Close()
 	r.SetConfigured(cfg)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
 	defer cancel()
 
-	require.Error(t, r.EnsureConnected(ctx, "srv"))
-	close(answer)
+	require.Error(t, r.connectLocked(ctx, cfg))
 	assert.Equal(t, StateError, r.GetState("srv"))
 }

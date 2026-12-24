@@ -833,11 +833,15 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	indexCtx, indexCancel := context.WithTimeout(ctx, timeout)
 	defer indexCancel()
 	tools, indexErr := fetchTools(indexCtx, cfg.Name, session)
-	if indexErr != nil && errors.Is(ctx.Err(), context.Canceled) {
-		// Nothing lists the tools again once the MCP is connected.
-		if cerr := session.Close(); cerr != nil {
-			r.logger.Debug("closing session of a cancelled connect", "mcp_name", cfg.Name, "error", cerr)
-		}
+	if indexErr != nil && ctx.Err() != nil {
+		// Nothing lists the tools again once the MCP is connected, so this session
+		// is of no use. Closing it can hang as the listing did, and every later
+		// call to this MCP waits for us.
+		go func() {
+			if cerr := session.Close(); cerr != nil {
+				r.logger.Debug("closing session of an abandoned connect", "mcp_name", cfg.Name, "error", cerr)
+			}
+		}()
 		return setError(fmt.Errorf("failed to connect to MCP %s: %w", cfg.Name, indexErr), StateError)
 	}
 	if indexErr != nil {
