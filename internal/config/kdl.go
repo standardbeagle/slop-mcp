@@ -363,7 +363,7 @@ func GetMCP(path, name string) (*MCPConfig, error) {
 	// Fall back to JSON (Claude Desktop format)
 	var jsonCfg JSONConfig
 	if jsonErr := json.Unmarshal(data, &jsonCfg); jsonErr != nil {
-		return nil, fmt.Errorf("parse %s: not valid KDL (%v) or JSON (%v)", path, kdlErr, jsonErr)
+		return nil, fmt.Errorf("%s is neither a KDL config (%v) nor a JSON one (%v)", path, kdlErr, jsonErr)
 	}
 
 	if jmcp, ok := jsonCfg.MCPServers[name]; ok {
@@ -407,14 +407,18 @@ func loadConfigFile(path string, source Source) (*Config, error) {
 		return nil, err
 	}
 
-	return ParseKDLConfig(string(data), source)
+	cfg, err := ParseKDLConfig(string(data), source)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
 }
 
 // ParseKDLConfig parses KDL configuration data.
 func ParseKDLConfig(data string, source Source) (*Config, error) {
 	var kdlCfg KDLConfig
 	if err := kdl.Unmarshal([]byte(data), &kdlCfg); err != nil {
-		return nil, err
+		return nil, explainConfigError(data, err)
 	}
 
 	cfg := NewConfig()

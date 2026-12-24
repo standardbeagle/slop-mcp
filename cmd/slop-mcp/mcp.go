@@ -849,7 +849,9 @@ func cmdMCPGet(args []string) {
 	for _, source := range searchOrder {
 		mcp, err := config.GetMCP(source.path, name)
 		if err != nil {
-			continue
+			// Not "not found": the MCP may well be in the file that does not load.
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
 		}
 		if mcp != nil {
 			if outputJSON {
@@ -1647,7 +1649,8 @@ func findMCPConfigFromFiles(name string) (*config.MCPConfig, error) {
 	for _, src := range sources {
 		cfg, err := src.loader()
 		if err != nil {
-			continue
+			// Not "not found": the MCP may well be in the file that does not load.
+			return nil, fmt.Errorf("could not load %s config: %w", src.name, err)
 		}
 		if mcpCfg, ok := cfg.MCPs[name]; ok {
 			return &mcpCfg, nil
