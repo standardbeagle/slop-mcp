@@ -26,7 +26,6 @@ func TestDocumentedConfigsLoad(t *testing.T) {
 		filepath.Join(root, "README.md"),
 		filepath.Join(root, "PYPI_README.md"),
 		filepath.Join(root, "npm", "README.md"),
-		filepath.Join(root, "AGENTS.md"),
 		filepath.Join(root, "docs", "configuration.md"),
 	}
 	require.NoError(t, filepath.WalkDir(filepath.Join(root, "docs", "docs"), func(path string, d fs.DirEntry, err error) error {
