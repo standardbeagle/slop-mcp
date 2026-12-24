@@ -114,6 +114,13 @@ func parseMCPAddArgs(args []string) (mcpAddOptions, bool, error) {
 	}
 	var positional []string
 	for i := 0; i < len(args); i++ {
+		// Before the command, "--" ends our options, so that the server's own
+		// (-p, -t, -h, ...) reach it. After the command it is the server's:
+		// `mcp add x runner secret -- server`.
+		if args[i] == "--" && len(positional) < 2 {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
 		switch {
 		case args[i] == "--local" || args[i] == "-l":
 			opts.scope = config.ScopeLocal
@@ -260,6 +267,7 @@ func printMCPAddUsage() {
 
 Usage:
   slop-mcp mcp add <name> <command> [args...] [options]
+  slop-mcp mcp add <name> [options] -- <command> [args...]
   slop-mcp mcp add <name> --transport=sse --url=<url> [options]
 
 Arguments:
@@ -284,10 +292,16 @@ Options:
 
   --help, -h   Show this help
 
+  Put "--" before the command when the command has options of its own;
+  everything after it is passed on as written.
+
 Examples:
   # Stdio transport (default)
   slop-mcp mcp add filesystem npx -y @anthropic/mcp-server-filesystem /tmp
   slop-mcp mcp add --user github npx -y @anthropic/mcp-server-github
+
+  # A command with options that slop-mcp has too (-p here)
+  slop-mcp mcp add web -- uvx my-server -p 8080
 
   # With environment variables
   slop-mcp mcp add brave npx -y @anthropic/mcp-server-brave-search -e BRAVE_API_KEY=xxx
