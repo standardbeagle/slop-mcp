@@ -30,14 +30,15 @@ import (
 //     fix). An unrecognized name with no near match is forwarded untouched:
 //     JSON Schema permits additional properties by default, and the target
 //     server is the authority on whether it accepts them.
-//   - No schema, no properties, or unparseable parameters means no opinion: the
-//     call is forwarded and the server answers.
+//   - No schema, no properties, unparseable parameters, or a schema the server did
+//     not confirm in this session means no opinion: the call is forwarded and the
+//     server answers.
 //
 // The check never rewrites the caller's parameters. Silently renaming a field
 // would make a mistyped call succeed against a shape the caller did not write.
 func (r *Registry) PreflightParameters(mcpName, toolName string, params json.RawMessage) error {
 	toolInfo := r.loadIndex().GetTool(mcpName, toolName)
-	if toolInfo == nil || toolInfo.InputSchema == nil {
+	if toolInfo == nil || toolInfo.InputSchema == nil || r.listIsOutdated(mcpName) {
 		return nil
 	}
 
@@ -99,6 +100,15 @@ func (r *Registry) PreflightParameters(mcpName, toolName string, params json.Raw
 		MissingRequired: missing,
 		UnknownParams:   misspelled,
 	}
+}
+
+// listIsOutdated reports whether an MCP is connected but did not answer when asked
+// for its tools, so that the index still has those of an earlier session.
+func (r *Registry) listIsOutdated(mcpName string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	st, ok := r.states[mcpName]
+	return ok && st.state == StateConnected && !st.toolsIndexed
 }
 
 // matchUnknownToMissing pairs a leftover unknown name with a required name the

@@ -231,7 +231,29 @@ type mcpConnection struct {
 	session   *mcp.ClientSession
 	transport mcp.Transport
 	config    config.MCPConfig
-	stderr    *stderrTail // nil unless the server is a subprocess
+	stderr    *stderrTail   // nil unless the server is a subprocess
+	ended     chan struct{} // closed once the session is over, whoever ended it
+}
+
+// errSessionEnded is the error of an MCP whose session ended between calls.
+var errSessionEnded = errors.New("the server ended the session")
+
+// watch closes ended when the session is over.
+func (c *mcpConnection) watch() {
+	c.ended = make(chan struct{})
+	go func() {
+		_ = c.session.Wait()
+		close(c.ended)
+	}()
+}
+
+func (c *mcpConnection) hasEnded() bool {
+	select {
+	case <-c.ended:
+		return true
+	default:
+		return false
+	}
 }
 
 // Registry manages multiple MCP connections.
@@ -819,6 +841,15 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	tools, indexErr := fetchTools(indexCtx, cfg.Name, session)
 	if indexErr != nil {
 		r.logger.Warn("failed to index tools", "mcp_name", cfg.Name, "error", indexErr)
+	} else {
+		// Index them before the session can be seen: a call that finds it
+		// connected is checked against this index, and refused on an older one.
+		r.mu.Lock()
+		if !r.closed {
+			r.tools[cfg.Name] = tools
+		}
+		r.mu.Unlock()
+		r.rebuildIndex()
 	}
 
 	// Install connection, state, and tools atomically (short critical
@@ -836,19 +867,18 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 		return fmt.Errorf("registry is closed")
 	}
 	old := r.connections[cfg.Name]
-	r.connections[cfg.Name] = &mcpConnection{
+	conn := &mcpConnection{
 		session:   session,
 		transport: transport,
 		config:    cfg,
 		stderr:    stderr,
 	}
+	conn.watch()
+	r.connections[cfg.Name] = conn
 	r.states[cfg.Name] = &mcpState{
 		config:       cfg,
 		state:        StateConnected,
 		toolsIndexed: indexErr == nil,
-	}
-	if indexErr == nil {
-		r.tools[cfg.Name] = tools
 	}
 	r.mu.Unlock()
 
@@ -857,8 +887,6 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 			r.logger.Debug("error closing replaced MCP session", "mcp_name", cfg.Name, "error", cerr)
 		}
 	}
-
-	r.rebuildIndex()
 
 	toolCount := r.loadIndex().CountForMCP(cfg.Name)
 	r.logger.Info("connected to MCP", "mcp_name", cfg.Name, "type", cfg.Type, "tool_count", toolCount)
@@ -1016,14 +1044,19 @@ func (r *Registry) ReconnectWithBackoff(ctx context.Context, name string, maxRet
 	var (
 		cfg             config.MCPConfig
 		currentAttempts int
+		connected       bool
 	)
 	if exists {
 		cfg = state.config
+		connected = state.state == StateConnected
 		currentAttempts = state.reconnectAttempts
 	}
 	r.mu.RUnlock()
 	if !exists {
 		return fmt.Errorf("MCP not configured: %s", name)
+	}
+	if connected {
+		return nil // a call reconnected it while this waited for its turn
 	}
 
 	// Determine max retries. maxRetries==0 defers to config; a negative
@@ -1212,7 +1245,7 @@ func (r *Registry) healthCheckOne(ctx context.Context, name string) HealthCheckR
 		// A failed ping means the session is unusable: demote to StateError and
 		// drop it so the background loop (or the next lazy call) reconnects,
 		// instead of leaving a dead session parked in StateConnected forever.
-		r.markConnectionFailed(name, fmt.Errorf("health check ping failed: %w", err))
+		r.markConnectionFailed(name, conn, fmt.Errorf("health check ping failed: %w", err))
 		// Debug level: health status stored in state for status queries
 		r.logger.Debug("health check failed", "mcp_name", name, "error", err, "response_time", elapsed)
 	} else {
@@ -1460,8 +1493,9 @@ func (r *Registry) GetMetadata(ctx context.Context) []MCPMetadata {
 			Source: state.config.Source.String(),
 		}}
 
-		// For cached MCPs, return tools from index (without connecting)
-		if state.state == StateCached {
+		// Without a session the index has the tools: from the cache, or from the
+		// session that was lost.
+		if state.state == StateCached || state.state == StateError {
 			snap.meta.Tools = r.loadIndex().GetAllForMCP(name)
 		}
 
@@ -1631,10 +1665,41 @@ func (r *Registry) ExecuteToolRawJSON(ctx context.Context, mcpName, toolName str
 // callRaw connects (lazily if needed) and invokes a tool, returning the raw MCP
 // response. args is passed straight to the SDK as CallToolParams.Arguments; a
 // nil interface lets the SDK normalize it to an empty object.
+//
+// A session lost during the call is reported, not retried: the tool may have run.
 func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args any) (*mcp.CallToolResult, error) {
+	conn, err := r.connectionFor(ctx, mcpName, toolName)
+	if err != nil {
+		return nil, err
+	}
+	result, err := conn.session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      toolName,
+		Arguments: args,
+	})
+	if err == nil {
+		return result, nil
+	}
+	// Transport death (crashed subprocess, dropped socket, expired session): drop
+	// the dead session so the next call reconnects instead of hitting the same
+	// corpse. Check this first -- a dead connection can surface an
+	// "unknown"/"not found" message that would otherwise be misread as
+	// tool-not-found.
+	if isConnectionError(err) {
+		r.markConnectionFailed(mcpName, conn, err)
+		conn.awaitStderr(ctx)
+		return nil, conn.stderr.explain(fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err))
+	}
+	return nil, r.callError(mcpName, toolName, err)
+}
+
+// connectionFor returns the live connection of an MCP, connecting it if needed.
+// A session that ended while idle (the server died or restarted) is replaced
+// here, before anything is sent on it.
+func (r *Registry) connectionFor(ctx context.Context, mcpName, toolName string) (*mcpConnection, error) {
 	// Lazy-connect through EnsureConnected: cached/configured MCPs dial on
 	// demand, an in-flight connect (StateConnecting) is awaited instead of
 	// racing past it, and StateError retries once per ErrorRetryInterval.
+	r.HasLiveSession(mcpName)
 	state := r.GetState(mcpName)
 	switch state {
 	case StateCached, StateConfigured, StateConnecting, StateError:
@@ -1657,41 +1722,42 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 			AvailableMCPs: r.listNames(),
 		}
 	}
+	return conn, nil
+}
 
-	// Call tool and return raw result
-	result, err := conn.session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      toolName,
-		Arguments: args,
-	})
-	if err != nil {
-		// Transport death (crashed subprocess, dropped socket): demote the MCP
-		// to StateError and drop the dead session so the next call reconnects
-		// instead of hitting the same corpse. Check this first -- a dead
-		// connection can surface an "unknown"/"closed" message that would
-		// otherwise be misread as tool-not-found.
-		if isConnectionError(err) {
-			r.markConnectionFailed(mcpName, err)
-			conn.awaitStderr(ctx)
-			return nil, conn.stderr.explain(fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err))
-		}
-		// Check for tool not found errors
-		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "unknown") {
-			availableTools := r.loadIndex().ListForMCP(mcpName)
-			return nil, &ToolNotFoundError{
-				MCPName:        mcpName,
-				ToolName:       toolName,
-				AvailableTools: availableTools,
-				SimilarTools:   findSimilarTools(toolName, availableTools),
-			}
-		}
-		// Check for protocol/validation errors
-		if protocolErr := parseProtocolError(mcpName, toolName, err); protocolErr != nil {
-			return nil, protocolErr
-		}
-		return nil, fmt.Errorf("error calling tool '%s' on '%s': %w", toolName, mcpName, err)
+// HasLiveSession reports whether an MCP is connected to a server that is still
+// there. A session that has ended is dropped, so that EnsureConnected dials.
+func (r *Registry) HasLiveSession(name string) bool {
+	r.mu.RLock()
+	conn := r.connections[name]
+	r.mu.RUnlock()
+	if conn == nil {
+		return false
 	}
+	if conn.hasEnded() {
+		r.markConnectionFailed(name, conn, errSessionEnded)
+		return false
+	}
+	return true
+}
 
-	return result, nil
+// callError describes a failed call on a live connection.
+func (r *Registry) callError(mcpName, toolName string, err error) error {
+	// Check for tool not found errors
+	if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "unknown") {
+		availableTools := r.loadIndex().ListForMCP(mcpName)
+		return &ToolNotFoundError{
+			MCPName:        mcpName,
+			ToolName:       toolName,
+			AvailableTools: availableTools,
+			SimilarTools:   findSimilarTools(toolName, availableTools),
+		}
+	}
+	// Check for protocol/validation errors
+	if protocolErr := parseProtocolError(mcpName, toolName, err); protocolErr != nil {
+		return protocolErr
+	}
+	return fmt.Errorf("error calling tool '%s' on '%s': %w", toolName, mcpName, err)
 }
 
 // isConnectionError reports whether err indicates the MCP transport/session is
@@ -1702,7 +1768,8 @@ func isConnectionError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, mcp.ErrSessionMissing) || errors.Is(err, mcp.ErrConnectionClosed) {
 		return true
 	}
 	s := strings.ToLower(err.Error())
@@ -1728,41 +1795,38 @@ func isConnectionError(err error) bool {
 	return false
 }
 
-// markConnectionFailed demotes a currently-connected MCP to StateError after a
-// transport failure and tears down the dead session, so EnsureConnected's
-// StateError retry path (and background auto-reconnect) can restore it. It is a
-// no-op unless the MCP is presently StateConnected, so it never clobbers an
-// in-flight reconnect (StateConnecting/StateReconnecting).
-func (r *Registry) markConnectionFailed(name string, cause error) {
+// markConnectionFailed demotes an MCP to StateError after its connection conn
+// failed, and tears the dead session down. The next call dials at once:
+// ErrorRetryInterval spaces out failed connects, and this was not one. The tools
+// stay searchable, as a cached MCP's do, or nothing would lead a caller back to
+// the server.
+//
+// It is a no-op unless conn is the current connection: a call that fails late
+// must not take down the session that has replaced its own.
+func (r *Registry) markConnectionFailed(name string, conn *mcpConnection, cause error) {
 	r.mu.Lock()
 	st, hasState := r.states[name]
-	if !hasState || st.state != StateConnected {
+	if !hasState || st.state != StateConnected || r.connections[name] != conn {
 		r.mu.Unlock()
 		return
 	}
-	conn := r.connections[name]
 	failed := &mcpState{
-		config:      st.config,
-		state:       StateError,
-		err:         cause,
-		lastFailure: time.Now(),
+		config: st.config,
+		state:  StateError,
+		err:    cause,
 	}
 	r.states[name] = failed
 	delete(r.connections, name)
-	delete(r.tools, name)
 	r.mu.Unlock()
 
-	if conn != nil {
-		if cerr := conn.session.Close(); cerr != nil {
-			r.logger.Debug("closing dead MCP session", "mcp_name", name, "error", cerr)
-		}
-		// Closing waited for the process, so its stderr is complete now.
-		cause = conn.stderr.explain(cause)
-		r.mu.Lock()
-		failed.err = cause
-		r.mu.Unlock()
+	if cerr := conn.session.Close(); cerr != nil {
+		r.logger.Debug("closing dead MCP session", "mcp_name", name, "error", cerr)
 	}
-	r.rebuildIndex()
+	// Closing waited for the process, so its stderr is complete now.
+	cause = conn.stderr.explain(cause)
+	r.mu.Lock()
+	failed.err = cause
+	r.mu.Unlock()
 	r.logger.Warn("MCP connection lost, marked for reconnect", "mcp_name", name, "error", cause)
 }
 
