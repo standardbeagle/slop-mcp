@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,10 @@ import (
 )
 
 var getwd = os.Getwd
+
+// outputGrace is how long to wait for the output of processes a tool leaves
+// behind, once the tool itself has exited or was killed.
+var outputGrace = 2 * time.Second
 
 // Executor executes CLI tools.
 type Executor struct {
@@ -74,6 +79,12 @@ func (e *Executor) Execute(ctx context.Context, tool *ToolConfig, params map[str
 	}
 	cmd.Dir = workdir
 
+	// Any process the tool starts inherits its output pipes, and Run waits
+	// until those close: a child that outlives a killed shell would hold the
+	// call past its timeout.
+	stopWithChildren(cmd)
+	cmd.WaitDelay = outputGrace
+
 	// Set environment
 	cmd.Env = os.Environ()
 	for k, v := range tool.Env {
@@ -99,6 +110,9 @@ func (e *Executor) Execute(ctx context.Context, tool *ToolConfig, params map[str
 
 	// Run command
 	err = cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // the tool succeeded and left a process running
+	}
 
 	result := &ToolResult{
 		Stdout:   stdout.String(),
