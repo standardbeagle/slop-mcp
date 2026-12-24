@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,6 +34,21 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 		}
 		fmt.Fprintln(os.Stderr, strings.Join(parts, " "))
 		return slop.NewNullValue(), nil
+	})
+
+	// SLOP's own sleep goes on after the script has timed out, and the script
+	// holds the exec lock until it returns.
+	rt.RegisterBuiltin("sleep", func(args []slop.Value, _ map[string]slop.Value) (slop.Value, error) {
+		duration, ok := sleepDuration(args)
+		if !ok {
+			return nil, fmt.Errorf("sleep() takes one number of seconds, which must not be negative")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(duration):
+			return slop.NewNullValue(), nil
+		}
 	})
 
 	// Register built-in functions.
@@ -69,6 +85,35 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 	}
 
 	return rt
+}
+
+// sleepDuration reads the argument of sleep(), a number of seconds.
+func sleepDuration(args []slop.Value) (d time.Duration, ok bool) {
+	if len(args) != 1 {
+		return 0, false
+	}
+	var seconds float64
+	switch v := slop.ValueToGo(args[0]).(type) {
+	case int64:
+		seconds = float64(v)
+	case float64:
+		seconds = v
+	default:
+		return 0, false
+	}
+	const most = 1e9 // more is out of range, and no script gets that far
+	return time.Duration(min(seconds, most) * float64(time.Second)), seconds >= 0
+}
+
+// beginSlopExec waits for the process-wide exec lock (see builtins.LockSlopExec)
+// and then starts the script's time: waiting for another script must not use it
+// up. release may be called more than once.
+func beginSlopExec(ctx context.Context) (execCtx context.Context, cancel context.CancelFunc, release func(), err error) {
+	if err := builtins.LockSlopExec(ctx); err != nil {
+		return nil, nil, nil, err
+	}
+	execCtx, cancel = context.WithTimeout(ctx, defaultSlopExecutionTimeout)
+	return execCtx, cancel, sync.OnceFunc(builtins.UnlockSlopExec), nil
 }
 
 type slopExecutionResult struct {
@@ -110,9 +155,12 @@ func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string
 	case result := <-done:
 		return result.value, result.err
 	case <-ctx.Done():
-		// rt.Execute is not context-aware but self-terminates via the runtime's
-		// MaxDuration (set equal to this timeout in newSlopRuntime), so the
-		// worker stops shortly after and then runs onExecDone. Do not Close
+		// rt.Execute is not context-aware, and slop v0.3.0 does not apply the
+		// runtime's MaxDuration. MCP and CLI calls and sleep end with ctx, and
+		// MaxIterations bounds loops, so nearly every script stops shortly after
+		// and then runs onExecDone. One that computes on (recursion is not
+		// bounded), or calls a subprocess that does not read its input, keeps
+		// the exec lock until that is over. Do not Close
 		// here: the caller owns the runtime's lifecycle via its deferred Close,
 		// and Close only tears down the (empty) MCP manager.
 		return nil, fmt.Errorf("SLOP execution canceled or timed out: %w", ctx.Err())

@@ -28,16 +28,27 @@ var newRuntimeMu sync.Mutex
 // the only correct fix available without patching slop. The proper fix is
 // upstream: make the pipeline caller per-registry instead of a global. Until
 // then, server-side run_slop / custom-tool executions are serialized.
-var slopExecMu sync.Mutex
+//
+// It is a channel rather than a mutex so that waiting for it can be given up: a
+// script can hold it for as long as its MCP calls take.
+var slopExecMu = make(chan struct{}, 1)
 
-// LockSlopExec acquires the process-wide SLOP construct+execute lock. Callers
-// MUST construct their runtime and run it (or parse it) before releasing, so no
-// other runtime rebinds the shared pipeline-caller global in between. See
-// slopExecMu for why this spans construction and execution.
-func LockSlopExec() { slopExecMu.Lock() }
+// LockSlopExec acquires the process-wide SLOP construct+execute lock, or gives
+// up with ctx. Callers MUST construct their runtime and run it (or parse it)
+// before releasing, so no other runtime rebinds the shared pipeline-caller
+// global in between. See slopExecMu for why this spans construction and
+// execution.
+func LockSlopExec(ctx context.Context) error {
+	select {
+	case slopExecMu <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for another SLOP script to finish: %w", ctx.Err())
+	}
+}
 
 // UnlockSlopExec releases the process-wide SLOP construct+execute lock.
-func UnlockSlopExec() { slopExecMu.Unlock() }
+func UnlockSlopExec() { <-slopExecMu }
 
 // NewRuntime constructs a SLOP runtime, serialized against concurrent
 // construction elsewhere in the process. Always use this instead of calling
@@ -60,15 +71,17 @@ func NewRuntimeWithConfig(cfg slop.Config) *slop.Runtime {
 
 // RunScriptContext executes a SLOP script under ctx while holding the
 // process-wide exec lock, so it is safe to call even if other SLOP execution is
-// happening concurrently. rt.Execute is not context-aware but self-limits via
-// the runtime's MaxDuration; on ctx cancellation this returns promptly while
-// the worker finishes in the background and releases the lock. Panics in the
-// evaluator are converted to errors rather than crashing the process.
+// happening concurrently. rt.Execute is not context-aware; on ctx cancellation
+// this returns promptly while the worker finishes in the background and
+// releases the lock. Panics in the evaluator are converted to errors rather
+// than crashing the process.
 //
 // Unlike the server's path, this acquires the exec lock itself (callers here
 // construct a single runtime and are not already holding it).
 func RunScriptContext(ctx context.Context, rt *slop.Runtime, script string) (slop.Value, error) {
-	LockSlopExec()
+	if err := LockSlopExec(ctx); err != nil {
+		return nil, err
+	}
 	relOnce := sync.OnceFunc(UnlockSlopExec)
 
 	type result struct {

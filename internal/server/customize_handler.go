@@ -330,7 +330,7 @@ func (s *Server) staleStatus(key, storedHash string) (string, string, map[string
 	return staleStatusFresh, "", nil
 }
 
-func (s *Server) customizeDefineCustom(_ context.Context, in CustomizeToolsInput) (*mcp.CallToolResult, customizeToolsOutput, error) {
+func (s *Server) customizeDefineCustom(ctx context.Context, in CustomizeToolsInput) (*mcp.CallToolResult, customizeToolsOutput, error) {
 	if in.Name == "" {
 		return nil, customizeToolsOutput{}, fmt.Errorf("name is required for define_custom")
 	}
@@ -364,8 +364,10 @@ func (s *Server) customizeDefineCustom(_ context.Context, in CustomizeToolsInput
 	// Constructing a runtime rebinds slop's package-global pipeline caller, so
 	// hold the process-wide exec lock across construct+parse to avoid racing a
 	// concurrent script execution (see builtins.slopExecMu).
+	if err := builtins.LockSlopExec(ctx); err != nil {
+		return nil, customizeToolsOutput{}, err
+	}
 	if err := func() error {
-		builtins.LockSlopExec()
 		defer builtins.UnlockSlopExec()
 		syntaxRT := builtins.NewRuntime()
 		defer syntaxRT.Close()

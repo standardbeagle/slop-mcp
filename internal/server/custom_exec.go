@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sync"
 
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
 	"github.com/standardbeagle/slop-mcp/internal/overrides"
@@ -126,14 +125,14 @@ func (s *Server) executeCustomTool(ctx context.Context, ct overrides.CustomTool,
 		return nil, fmt.Errorf("args: %w", err)
 	}
 
-	execCtx, cancel := context.WithTimeout(ctx, defaultSlopExecutionTimeout)
-	defer cancel()
-
 	// Hold the process-wide SLOP construct+execute lock across construction and
 	// execution (see builtins.slopExecMu). Released exactly once when execution
 	// truly ends, via executeSlopWithContext's worker.
-	builtins.LockSlopExec()
-	relOnce := sync.OnceFunc(builtins.UnlockSlopExec)
+	execCtx, cancel, relOnce, err := beginSlopExec(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
 	// Release the exec lock if we panic before handing the runtime to
 	// executeSlopWithContext's worker (which otherwise owns the release);
 	// otherwise a construction/binding panic would deadlock all execution.

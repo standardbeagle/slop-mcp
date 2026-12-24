@@ -19,7 +19,6 @@ import (
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/standardbeagle/slop-mcp/internal/overrides"
 	"github.com/standardbeagle/slop-mcp/internal/recipes"
-	"sync"
 
 	"github.com/standardbeagle/slop-mcp/internal/registry"
 	"github.com/standardbeagle/slop/pkg/slop"
@@ -373,17 +372,17 @@ func (s *Server) handleRunSlop(
 		script = string(data)
 	}
 
-	execCtx, cancel := context.WithTimeout(ctx, defaultSlopExecutionTimeout)
-	defer cancel()
-
 	// Hold the process-wide SLOP construct+execute lock across BOTH runtime
 	// construction and execution (see builtins.slopExecMu): slop v0.3.0's
 	// pipeline caller is a package global rebound at every construction, so
 	// concurrent runtimes would race and misroute callbacks. Released exactly
 	// once by executeSlopWithContext's worker when execution truly ends (which,
 	// on timeout, may be after this handler has already returned).
-	builtins.LockSlopExec()
-	relOnce := sync.OnceFunc(builtins.UnlockSlopExec)
+	execCtx, cancel, relOnce, err := beginSlopExec(ctx)
+	if err != nil {
+		return nil, RunSlopOutput{}, err
+	}
+	defer cancel()
 	// Until the runtime is handed to executeSlopWithContext (whose worker owns
 	// the release), a panic in construction or arg binding must still release
 	// the exec lock, or every future execution would deadlock process-wide.
