@@ -281,6 +281,7 @@ type Registry struct {
 	closeWait         time.Duration             // defaultCloseWait, shorter in tests
 	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
 	pingTimeout       time.Duration             // DefaultHealthCheckTimeout, shorter in tests
+	headerWait        time.Duration             // defaultHeaderWait, shorter in tests
 	backoff           func(int) time.Duration   // calculateBackoff, controlled by tests
 }
 
@@ -291,6 +292,7 @@ func newRegistry(r *Registry) *Registry {
 	r.closeWait = defaultCloseWait
 	r.failed = make(map[*mcpConnection]string)
 	r.pingTimeout = DefaultHealthCheckTimeout
+	r.headerWait = defaultHeaderWait
 	r.backoff = calculateBackoff
 	return r
 }
@@ -849,9 +851,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 			Endpoint: cfg.URL,
 		}
 		// Apply custom headers and/or OAuth token (refreshes expired tokens automatically)
-		if httpClient := r.buildHTTPClient(ctx, cfg); httpClient != nil {
-			sseTransport.HTTPClient = httpClient
-		}
+		sseTransport.HTTPClient = r.buildHTTPClient(cfg, http.DefaultTransport)
 		// The SDK ties the event stream to the context it is dialed with, and
 		// connectCtx below ends when this function returns.
 		transport = sessionTransport{sseTransport}
@@ -861,9 +861,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 			Endpoint: cfg.URL,
 		}
 		// Apply custom headers and/or OAuth token (refreshes expired tokens automatically)
-		if httpClient := r.buildHTTPClient(ctx, cfg); httpClient != nil {
-			streamTransport.HTTPClient = httpClient
-		}
+		streamTransport.HTTPClient = r.buildHTTPClient(cfg, &headerTimeout{base: http.DefaultTransport, wait: r.headerWaitFor(cfg)})
 		transport = streamTransport
 
 	default:
@@ -3004,8 +3002,8 @@ func (t *oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // buildHTTPClient creates an HTTP client with custom headers and/or OAuth token.
 // When the MCP has a stored OAuth token, the returned client refreshes the token
 // per request (see oauthTransport); otherwise it just applies static config
-// headers.
-func (r *Registry) buildHTTPClient(_ context.Context, cfg config.MCPConfig) *http.Client {
+// headers. Its requests go out through base.
+func (r *Registry) buildHTTPClient(cfg config.MCPConfig, base http.RoundTripper) *http.Client {
 	staticHeaders := make(map[string]string, len(cfg.Headers))
 	for k, v := range cfg.Headers {
 		staticHeaders[k] = v
@@ -3017,7 +3015,7 @@ func (r *Registry) buildHTTPClient(_ context.Context, cfg config.MCPConfig) *htt
 		if tok, _ := store.GetToken(cfg.Name); tok != nil {
 			return &http.Client{
 				Transport: &oauthTransport{
-					base:          http.DefaultTransport,
+					base:          base,
 					staticHeaders: staticHeaders,
 					reg:           r,
 					serverName:    cfg.Name,
@@ -3026,13 +3024,13 @@ func (r *Registry) buildHTTPClient(_ context.Context, cfg config.MCPConfig) *htt
 		}
 	}
 
-	// No OAuth: static headers only, or the default client when there are none.
+	// No OAuth: static headers only, or none.
 	if len(staticHeaders) == 0 {
-		return nil
+		return &http.Client{Transport: base}
 	}
 	return &http.Client{
 		Transport: &headersTransport{
-			base:    http.DefaultTransport,
+			base:    base,
 			headers: staticHeaders,
 		},
 	}
