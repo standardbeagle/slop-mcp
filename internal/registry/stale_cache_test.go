@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -14,13 +15,20 @@ import (
 	"github.com/standardbeagle/slop-mcp/internal/config"
 )
 
+const fakeCrash = "Error: API_KEY is not set"
+
 // TestMain lets the test binary stand in for an MCP server: SLOP_TEST_MCP=serve
 // offers one tool, new_tool, after SLOP_TEST_MCP_DELAY; =fail exits at once.
+// With SLOP_TEST_MCP_CRASH set, =fail prints fakeCrash on stderr first, and
+// new_tool prints it and exits instead of answering.
 func TestMain(m *testing.M) {
 	switch os.Getenv("SLOP_TEST_MCP") {
 	case "":
 		os.Exit(m.Run())
 	case "fail":
+		if os.Getenv("SLOP_TEST_MCP_CRASH") != "" {
+			fmt.Fprintln(os.Stderr, fakeCrash)
+		}
 		os.Exit(1)
 	}
 	d, _ := time.ParseDuration(os.Getenv("SLOP_TEST_MCP_DELAY"))
@@ -28,6 +36,10 @@ func TestMain(m *testing.M) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "2"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "new_tool", Description: "new"},
 		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			if os.Getenv("SLOP_TEST_MCP_CRASH") != "" {
+				fmt.Fprintln(os.Stderr, fakeCrash)
+				os.Exit(3)
+			}
 			return &mcp.CallToolResult{}, nil, nil
 		})
 	_ = s.Run(context.Background(), &mcp.StdioTransport{})

@@ -231,6 +231,7 @@ type mcpConnection struct {
 	session   *mcp.ClientSession
 	transport mcp.Transport
 	config    config.MCPConfig
+	stderr    *stderrTail // nil unless the server is a subprocess
 }
 
 // Registry manages multiple MCP connections.
@@ -659,7 +660,7 @@ func (r *Registry) Status() []MCPFullStatus {
 		}
 
 		// Add error message if in error state
-		if state.state == StateError && state.err != nil {
+		if (state.state == StateError || state.state == StateNeedsAuth) && state.err != nil {
 			status.Error = state.err.Error()
 		}
 
@@ -738,6 +739,7 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 
 	// Create transport based on type
 	var transport mcp.Transport
+	var stderr *stderrTail
 	switch cfg.Type {
 	case "command", "stdio", "":
 		cmd := exec.Command(cfg.Command, cfg.Args...)
@@ -748,6 +750,9 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 				cmd.Env = append(cmd.Env, k+"="+v)
 			}
 		}
+		stderr = newStderrTail(cfg.Env, os.Environ(), cfg.Args)
+		cmd.Stderr = stderr
+		cmd.WaitDelay = stderrWaitDelay
 		transport = &mcp.CommandTransport{
 			Command: cmd,
 		}
@@ -800,9 +805,11 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 			strings.Contains(errLower, "authentication required") ||
 			strings.Contains(errLower, "invalid_token") ||
 			strings.Contains(errLower, "token expired") {
-			return setError(fmt.Errorf("authentication required: %w", err), StateNeedsAuth)
+			return setError(stderr.explain(fmt.Errorf("authentication required: %w", err)), StateNeedsAuth)
 		}
-		return setError(fmt.Errorf("failed to connect to MCP %s: %w", cfg.Name, err), StateError)
+		// The SDK closed the session of a failed handshake, so a subprocess has
+		// exited and its stderr is complete.
+		return setError(stderr.explain(fmt.Errorf("failed to connect to MCP %s: %w", cfg.Name, err)), StateError)
 	}
 
 	// Fetch the tool list before installing the connection (fresh timeout,
@@ -833,6 +840,7 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 		session:   session,
 		transport: transport,
 		config:    cfg,
+		stderr:    stderr,
 	}
 	r.states[cfg.Name] = &mcpState{
 		config:       cfg,
@@ -1663,7 +1671,8 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 		// otherwise be misread as tool-not-found.
 		if isConnectionError(err) {
 			r.markConnectionFailed(mcpName, err)
-			return nil, fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err)
+			conn.awaitStderr(ctx)
+			return nil, conn.stderr.explain(fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err))
 		}
 		// Check for tool not found errors
 		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "unknown") {
@@ -1732,12 +1741,13 @@ func (r *Registry) markConnectionFailed(name string, cause error) {
 		return
 	}
 	conn := r.connections[name]
-	r.states[name] = &mcpState{
+	failed := &mcpState{
 		config:      st.config,
 		state:       StateError,
 		err:         cause,
 		lastFailure: time.Now(),
 	}
+	r.states[name] = failed
 	delete(r.connections, name)
 	delete(r.tools, name)
 	r.mu.Unlock()
@@ -1746,6 +1756,11 @@ func (r *Registry) markConnectionFailed(name string, cause error) {
 		if cerr := conn.session.Close(); cerr != nil {
 			r.logger.Debug("closing dead MCP session", "mcp_name", name, "error", cerr)
 		}
+		// Closing waited for the process, so its stderr is complete now.
+		cause = conn.stderr.explain(cause)
+		r.mu.Lock()
+		failed.err = cause
+		r.mu.Unlock()
 	}
 	r.rebuildIndex()
 	r.logger.Warn("MCP connection lost, marked for reconnect", "mcp_name", name, "error", cause)
