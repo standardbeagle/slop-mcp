@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -2054,33 +2056,61 @@ func (r *Registry) createParameterError(mcpName, toolName, originalError string,
 	}
 }
 
-// Close closes all MCP connections and stops background health checks.
+// Close closes all MCP connections. The client may kill this process a few
+// seconds after it closes stdin, and one slow server can take 15 s to close, so
+// all sessions close at the same time: a server whose turn never comes would
+// stay behind. Nothing holds the registry lock while they do.
 func (r *Registry) Close() error {
+	return r.closeWithin(20 * time.Second)
+}
+
+// closeWithin is Close with a limit: an HTTP server that does not answer the
+// end of its session would keep this process alive for good.
+func (r *Registry) closeWithin(limit time.Duration) error {
 	// Stop background health check first (uses its own lock)
 	r.StopBackgroundHealthCheck()
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	// Mark closed so any connect that is dialing outside the lock right now will
 	// refuse to install its session when it reaches the install critical section.
 	r.closed = true
-
-	var lastErr error
-	for name, conn := range r.connections {
-		if err := conn.session.Close(); err != nil {
-			lastErr = err
-			// Debug level: subprocess exit codes during shutdown are expected
-			r.logger.Debug("error closing MCP", "mcp_name", name, "error", err)
-		}
-		// Reflect teardown in state so post-Close Status/List do not report a
-		// healthy, connected registry.
+	connections := r.connections
+	r.connections = make(map[string]*mcpConnection)
+	// Reflect teardown in state so post-Close Status/List do not report a
+	// healthy, connected registry.
+	for name := range connections {
 		if st, ok := r.states[name]; ok {
 			st.state = StateDisconnected
 		}
 	}
-	r.connections = make(map[string]*mcpConnection)
-	return lastErr
+	r.mu.Unlock()
+
+	type result struct {
+		name string
+		err  error
+	}
+	results := make(chan result, len(connections)) // room for the late ones
+	for name, conn := range connections {
+		go func() { results <- result{name, conn.session.Close()} }()
+	}
+
+	var errs []error
+	timeout := time.After(limit)
+	for len(connections) > 0 {
+		select {
+		case res := <-results:
+			delete(connections, res.name)
+			if res.err != nil {
+				// Debug level: subprocess exit codes during shutdown are expected
+				r.logger.Debug("error closing MCP", "mcp_name", res.name, "error", res.err)
+				errs = append(errs, fmt.Errorf("close MCP %s: %w", res.name, res.err))
+			}
+		case <-timeout:
+			names := slices.Sorted(maps.Keys(connections))
+			return errors.Join(append(errs, fmt.Errorf("still closing after %s: %s", limit, strings.Join(names, ", ")))...)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // GetConfigs returns the configs of all currently connected MCPs.
