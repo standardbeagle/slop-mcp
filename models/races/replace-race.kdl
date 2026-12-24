@@ -1,0 +1,66 @@
+// Registering a config under the name of an MCP that works, and a call to that MCP.
+//
+// The protection: the MCP keeps its connection and state until the new server has connected and listed its
+// tools. unprotected/ holds the same model without it.
+//
+// Not modelled: once the new server has listed its tools, calls wait for the short time until its session is
+// in place, and those still running on the old connection end with it.
+//
+//   statewalk check models/races/replace-race.kdl               no violation
+//   statewalk check models/races/unprotected/replace-race.kdl   breaks the invariant
+//
+// The forced order is internal/registry/register_over_test.go.
+model "replace-race"
+fixture "one-connected-mcp"
+
+actor "slop" role="slop"
+
+machine "Mcp" {
+    state "Old" initial=#true terminal=#true observe="connected with the config it had"
+    state "Connecting" observe="calls wait"
+    state "New" terminal=#true observe="connected with the new config"
+    state "Error" terminal=#true observe="calls are refused"
+    instance "m"
+}
+
+machine "Registration" {
+    state "Idle" initial=#true terminal=#true observe="not made"
+    state "Dialing" observe="the server of the new config is starting"
+    state "Done" terminal=#true observe="it connected and listed its tools"
+    state "Failed" terminal=#true observe="it did not"
+    instance "n"
+
+    action "register" environment=#true description="a config under the name of a connected MCP" {
+        move from="Idle" to="Dialing"
+        roles "slop"
+    }
+    action "answer" environment=#true description="the new server works" {
+        move from="Dialing" to="Done"
+        roles "slop"
+        effect instance="m" from="Old" to="New"
+    }
+    action "fail" environment=#true description="the new config was wrong" {
+        move from="Dialing" to="Failed"
+        roles "slop"
+    }
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="has not been made"
+    state "Served" terminal=#true observe="went through"
+    state "Refused" terminal=#true observe="refused because of a config that never worked"
+    instance "c"
+
+    action "call" environment=#true description="uses the connection there is" {
+        move from="Idle" to="Served"
+        roles "slop"
+        requires "m in (Old, New)" bound=#true
+    }
+    action "refused" environment=#true description="finds the MCP in error" {
+        move from="Idle" to="Refused"
+        roles "slop"
+        requires "m is Error" bound=#true
+    }
+}
+
+invariant "a-bad-config-costs-nothing" "count(Call, Refused) == 0"
