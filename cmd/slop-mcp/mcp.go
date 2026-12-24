@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -454,19 +455,7 @@ func cmdMCPAddFromClaudeDesktop(args []string) {
 		os.Exit(1)
 	}
 
-	// Filter MCPs if specific names provided
-	toAdd := make(map[string]config.MCPConfig)
-	if len(specificNames) > 0 {
-		for _, name := range specificNames {
-			if mcp, ok := claudeCfg.MCPs[name]; ok {
-				toAdd[name] = mcp
-			} else {
-				fmt.Fprintf(os.Stderr, "Warning: MCP '%s' not found in Claude Desktop config\n", name)
-			}
-		}
-	} else {
-		toAdd = claudeCfg.MCPs
-	}
+	toAdd := selectImports(claudeCfg.MCPs, specificNames, "Claude Desktop")
 
 	if len(toAdd) == 0 {
 		fmt.Println("No MCPs to add")
@@ -536,6 +525,8 @@ Options:
   --user       Add to user config ($XDG_CONFIG_HOME/slop-mcp/config.kdl or ~/.config/slop-mcp/config.kdl)
   --help, -h   Show this help
 
+slop-mcp's own entry in that config is skipped.
+
 Claude Desktop config location:
   %s
 
@@ -583,29 +574,7 @@ func cmdMCPAddFromClaudeCode(args []string) {
 		os.Exit(1)
 	}
 
-	// Filter MCPs if specific names provided, and always exclude slop-mcp
-	toAdd := make(map[string]config.MCPConfig)
-	if len(specificNames) > 0 {
-		for _, name := range specificNames {
-			if isSlotMCP(name) {
-				fmt.Printf("Skipping '%s' (slop-mcp itself)\n", name)
-				continue
-			}
-			if mcp, ok := claudeCodeCfg.MCPs[name]; ok {
-				toAdd[name] = mcp
-			} else {
-				fmt.Fprintf(os.Stderr, "Warning: MCP '%s' not found in Claude Code config\n", name)
-			}
-		}
-	} else {
-		for name, mcp := range claudeCodeCfg.MCPs {
-			if isSlotMCP(name) {
-				fmt.Printf("Skipping '%s' (slop-mcp itself)\n", name)
-				continue
-			}
-			toAdd[name] = mcp
-		}
-	}
+	toAdd := selectImports(claudeCodeCfg.MCPs, specificNames, "Claude Code")
 
 	if len(toAdd) == 0 {
 		fmt.Println("No MCPs to migrate")
@@ -674,10 +643,91 @@ func sortedMCPNames(mcps map[string]config.MCPConfig) []string {
 	return names
 }
 
-// isSlotMCP checks if the MCP name refers to slop-mcp itself.
-func isSlotMCP(name string) bool {
-	name = strings.ToLower(name)
-	return name == "slop-mcp" || name == "slop_mcp" || name == "slopmcp"
+// selectImports returns the named MCPs of a client's config, or all of them when
+// no name is given. slop-mcp itself is left out: it is in that config because the
+// client starts it, and a slop-mcp that has itself as a server starts copies of
+// itself.
+func selectImports(available map[string]config.MCPConfig, names []string, source string) map[string]config.MCPConfig {
+	if len(names) == 0 {
+		names = sortedMCPNames(available)
+	}
+	selected := make(map[string]config.MCPConfig, len(names))
+	for _, name := range names {
+		mcp, ok := available[name]
+		switch {
+		case !ok:
+			fmt.Fprintf(os.Stderr, "Warning: MCP '%s' not found in %s config\n", name, source)
+		case isSlopMCP(name, mcp):
+			fmt.Printf("Skipping '%s' (slop-mcp itself)\n", name)
+		default:
+			selected[name] = mcp
+		}
+	}
+	return selected
+}
+
+// isSlopMCP reports whether an MCP is slop-mcp itself, by its name or by what it
+// runs: the binary, or the package through a runner such as npx or uvx.
+func isSlopMCP(name string, mcp config.MCPConfig) bool {
+	switch strings.ToLower(name) {
+	case "slop-mcp", "slop_mcp", "slopmcp":
+		return true
+	}
+	command, args := programName(mcp.Command), mcp.Args
+	if command == "cmd" { // Windows: cmd /c npx ...
+		for len(args) > 0 && strings.HasPrefix(args[0], "/") {
+			args = args[1:]
+		}
+		if len(args) > 0 {
+			command, args = programName(args[0]), args[1:]
+		}
+	}
+	if command == "slop-mcp" {
+		return true
+	}
+	switch command {
+	case "npx", "bunx", "uvx", "pipx", "npm", "pnpm", "yarn", "bun", "uv":
+	default:
+		return false
+	}
+	// The first argument that is neither an option nor the runner's subcommand is
+	// the package. Later ones are the server's.
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case slices.Contains(runnerOptionsWithValue, arg):
+			i++ // its value is not the package: uvx --python 3.12 slop-mcp
+		case strings.HasPrefix(arg, "-"):
+		case slices.Contains([]string{"exec", "x", "dlx", "tool", "run"}, arg):
+		default:
+			pkg := strings.TrimPrefix(arg, "@standardbeagle/")
+			if version := strings.IndexAny(pkg, "@=<>~!["); version >= 0 {
+				pkg = pkg[:version]
+			}
+			return strings.ReplaceAll(pkg, "_", "-") == "slop-mcp" // PyPI reads them as one
+		}
+	}
+	return false
+}
+
+// runnerOptionsWithValue are the options of npx, uvx and similar runners that are
+// followed by a value. An option missing here hides the package behind its value.
+var runnerOptionsWithValue = []string{
+	"-p", "--package", "--cache", "--registry", "--prefix", "--userconfig", // npm, npx
+	"--python", "--from", "--with", "--with-editable", "--with-requirements", // uv, uvx
+	"--index", "--default-index", "--index-url", "--extra-index-url", "--cache-dir",
+	"--directory", "--project", "--env-file",
+	"--spec", "--pip-args", // pipx
+}
+
+// programName returns the name of the program a command path runs, on any system:
+// the config may have been written on Windows.
+func programName(command string) string {
+	name := strings.ToLower(command[strings.LastIndexAny(command, `/\`)+1:])
+	for _, ext := range []string{".exe", ".cmd", ".bat"} {
+		name = strings.TrimSuffix(name, ext)
+	}
+	return name
 }
 
 func printMCPAddFromClaudeCodeUsage() {
