@@ -491,11 +491,7 @@ func RemoveMCPFromFile(path, name string) error {
 // load to the write, so two processes that add servers at the same time both
 // keep theirs.
 func updateConfigFile(path string, change func(*Config) error) error {
-	lockPath, err := configLockPath(path)
-	if err != nil {
-		return err
-	}
-	unlock, err := filelock.Lock(lockPath)
+	unlock, err := lockConfigFile(path)
 	if err != nil {
 		return err
 	}
@@ -511,27 +507,37 @@ func updateConfigFile(path string, change func(*Config) error) error {
 	return WriteConfigFile(path, cfg)
 }
 
-// configLockPath names the lock for a config file. It is in the user's
-// slop-mcp directory, not beside the config, so that a project does not get a
-// stray file to commit or ignore.
-func configLockPath(path string) (string, error) {
+// lockConfigFile takes the lock for a config file. Where the user has no
+// slop-mcp directory to write to (no HOME, or a read-only one), the lock is
+// beside the config, which must be writable anyway.
+func lockConfigFile(path string) (filelock.Unlocker, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
-		abs = filepath.Join(dir, filepath.Base(abs))
+	dir := filepath.Dir(abs)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, err
 	}
-	userDir := UserConfigDirPath()
-	if userDir == "" {
-		return "", fmt.Errorf("user config directory not found")
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		abs = filepath.Join(real, filepath.Base(abs))
 	}
-	dir := filepath.Join(userDir, "locks")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+	if userDir := UserConfigDirPath(); userDir != "" {
+		lockPath := configLockPath(userDir, abs)
+		if os.MkdirAll(filepath.Dir(lockPath), 0o700) == nil {
+			if unlock, err := filelock.Lock(lockPath); err == nil {
+				return unlock, nil
+			}
+		}
 	}
+	return filelock.Lock(abs)
+}
+
+// configLockPath names the lock for a config file in the user's slop-mcp
+// directory, so that a project does not get a stray file to commit or ignore.
+func configLockPath(userDir, abs string) string {
 	sum := sha256.Sum256([]byte(abs))
-	return filepath.Join(dir, hex.EncodeToString(sum[:8])), nil
+	return filepath.Join(userDir, "locks", hex.EncodeToString(sum[:8]))
 }
 
 // WriteConfigFile writes a config to a KDL file atomically, with MCP blocks
