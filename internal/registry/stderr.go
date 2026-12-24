@@ -43,23 +43,35 @@ type stderrTail struct {
 func newStderrTail(env map[string]string, inherited, args []string) *stderrTail {
 	t := &stderrTail{}
 	for name, value := range env {
-		t.hide(value, minSecretLen(name))
+		t.hide(value, minSecretLen(name, value))
+		t.hideWithin(name + "=" + value)
 	}
 	for _, entry := range inherited {
-		if name, value, _ := strings.Cut(entry, "="); isSecretName(name) {
-			t.hide(value, minSecretLen(name))
+		if name, value, _ := strings.Cut(entry, "="); isSecret(name, value) {
+			t.hide(value, minSecretLen(name, value))
 		}
 		t.hideWithin(entry)
 	}
 	for i, arg := range args {
-		if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "=") && isSecretName(args[i-1]) {
-			t.hide(arg, minSecretLen(args[i-1])) // --api-key VALUE
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && isSecret(args[i-1], arg) {
+			t.hide(arg, minSecretLen(args[i-1], arg)) // --api-key VALUE
 		}
 		t.hideWithin(arg)
 	}
 	slices.SortFunc(t.secrets, func(a, b string) int { return len(b) - len(a) })
 	return t
 }
+
+var (
+	// assignment finds the name in name=value, "Name: value" and {"name":"value"}.
+	// The value is not part of the match: it can hold another assignment, as in
+	// --header=Authorization:...
+	assignment  = regexp.MustCompile(`([\w-]+)[\\"']*\s*[=:]\s*[\\"']*`)
+	authScheme  = regexp.MustCompile(`^(?i:bearer|basic|digest|token|apikey|api-key)\s+`)
+	urlPassword = regexp.MustCompile(`://[^\s/:@]*:([^\s/@]+)@`)
+	number      = regexp.MustCompile(`^[\d.,_]+$`)
+	camelCase   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+)
 
 // hide masks a value of at least minLen bytes, and the credential in one like
 // "Bearer abc", which a server may print without the scheme.
@@ -68,41 +80,76 @@ func (t *stderrTail) hide(value string, minLen int) {
 		return
 	}
 	t.secrets = append(t.secrets, value)
-	if scheme, credential, ok := strings.Cut(value, " "); ok &&
-		(strings.EqualFold(scheme, "bearer") || strings.EqualFold(scheme, "basic")) {
-		t.hide(strings.TrimSpace(credential), minLen)
+	if scheme := authScheme.FindString(value); scheme != "" {
+		t.hide(value[len(scheme):], minLen)
 	}
 }
 
-var (
-	// assignedValue finds name=value and "Name: value", also inside a script.
-	assignedValue = regexp.MustCompile(`([\w-]+)\s*[=:]\s*(?i:(?:bearer|basic)\s+)?["']?([^\s"']+)`)
-	urlPassword   = regexp.MustCompile(`://[^\s/:@]*:([^\s/@]+)@`)
-)
-
-// hideWithin masks the secrets in a longer text, such as an argument.
+// hideWithin masks the secrets in a longer text, such as an argument, a header
+// or a script.
 func (t *stderrTail) hideWithin(text string) {
-	for _, m := range assignedValue.FindAllStringSubmatch(text, -1) {
-		if isSecretName(m[1]) {
-			t.hide(m[2], minSecretLen(m[1]))
+	for _, m := range assignment.FindAllStringSubmatchIndex(text, -1) {
+		name, value := text[m[2]:m[3]], text[m[1]:]
+		value = value[len(authScheme.FindString(value)):]
+		value = upTo(value, " \t\r\n\"'")
+		if isSecret(name, value) {
+			t.hide(value, minSecretLen(name, value))
+			t.hide(upTo(value, `&,;}\`), minSecretLen(name, value)) // in a URL, a list or JSON
 		}
 	}
 	for _, m := range urlPassword.FindAllStringSubmatch(text, -1) {
-		t.hide(m[1], minSecretLen("PASS"))
+		t.hide(m[1], 4)
 	}
 }
 
+// upTo returns the part of s before the first of the chars.
+func upTo(s, chars string) string {
+	if end := strings.IndexAny(s, chars); end >= 0 {
+		return s[:end]
+	}
+	return s
+}
+
+// isSecret reports whether a value is one that must not be shown, going by its
+// name. Switches, limits and file names are not: masking "true" or "4096"
+// wherever a server prints it would garble the output.
+func isSecret(name, value string) bool {
+	switch strings.ToLower(value) {
+	case "true", "false", "none", "null":
+		return false
+	}
+	return isSecretName(name) && !(number.MatchString(value) && strings.HasSuffix(strings.ToUpper(name), "TOKENS"))
+}
+
 func isSecretName(name string) bool {
-	name = strings.ToUpper(name)
-	return slices.ContainsFunc([]string{"KEY", "TOKEN", "SECRET", "PASS", "PIN", "CREDENTIAL", "AUTH"},
-		func(word string) bool { return strings.Contains(name, word) })
+	words := strings.FieldsFunc(strings.ToUpper(camelCase.ReplaceAllString(name, "${1}_$2")),
+		func(r rune) bool { return r == '_' || r == '-' })
+	if len(words) == 0 {
+		return false
+	}
+	switch words[len(words)-1] {
+	case "FILE", "PATH", "DIR", "SOCK", "URL", "URI", "NAME", "TYPE":
+		return false
+	case "PWD":
+		return len(words) > 1 // PWD itself is the working directory
+	}
+	return slices.ContainsFunc(words, func(word string) bool {
+		switch word {
+		case "PASS", "PASSPHRASE", "PIN", "PAT", "AUTH", "AUTHORIZATION", "COOKIE", "CREDENTIAL", "CREDENTIALS":
+			return true
+		}
+		word = strings.TrimSuffix(word, "S")
+		// Also written as one word: APIKEY, accesstoken.
+		return slices.ContainsFunc([]string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD"},
+			func(end string) bool { return strings.HasSuffix(word, end) })
+	})
 }
 
 // minSecretLen is the shortest value of an environment variable worth hiding.
 // "1", "true" and "debug" are not secrets, and masking them would garble the
 // output; a variable named like a secret gets less benefit of the doubt.
-func minSecretLen(name string) int {
-	if isSecretName(name) {
+func minSecretLen(name, value string) int {
+	if isSecret(name, value) {
 		return 4
 	}
 	return 6
