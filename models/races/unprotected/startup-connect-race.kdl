@@ -1,0 +1,60 @@
+// UNPROTECTED VARIANT of ../startup-connect-race.kdl: startup connects without asking.
+// `statewalk check` must report `call-keeps-session` and `removed-stays-away` broken.
+model "unprotected-startup-connect-race"
+fixture "one-configured-mcp"
+
+actor "slop" role="slop"
+
+machine "Startup" {
+    state "Waiting" initial=#true observe="ConnectFromConfig waits for a slot or for the MCP's lifecycle lock"
+    state "Done" terminal=#true observe="its turn for this MCP is over"
+    instance "s"
+
+    action "connect" environment=#true description="Connect dials whatever the registry says and closes the session it replaces" {
+        move from="Waiting" to="Done"
+        roles "slop"
+        effect instance="c" from="None" to="Live"
+        effect instance="t" from="Running" to="Killed"
+    }
+}
+
+machine "Session" {
+    state "None" initial=#true terminal=#true observe="no connection"
+    state "Live" terminal=#true observe="the MCP is connected"
+    instance "c"
+}
+
+machine "Entry" {
+    state "Tracked" initial=#true terminal=#true observe="the registry lists the MCP"
+    state "Removed" terminal=#true observe="the user unregistered it"
+    instance "e"
+
+    action "unregister" environment=#true description="Unregister: closes the session and forgets the MCP" {
+        move from="Tracked" to="Removed"
+        roles "slop"
+        requires "t in (Idle, Answered, Killed)" bound=#true
+        effect instance="c" from="Live" to="None"
+    }
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="no tool call yet"
+    state "Running" observe="a tool call is in progress on the session"
+    state "Answered" terminal=#true observe="the call returned the tool's answer"
+    state "Killed" terminal=#true observe="the session was closed under the call"
+    instance "t"
+
+    action "call" environment=#true description="a tool call; EnsureConnected connects the MCP if nothing has" {
+        move from="Idle" to="Running"
+        roles "slop"
+        requires "e is Tracked" bound=#true
+        effect instance="c" from="None" to="Live"
+    }
+    action "answer" environment=#true description="the tool answers" {
+        move from="Running" to="Answered"
+        roles "slop"
+    }
+}
+
+invariant "call-keeps-session" "count(Call, Killed) == 0"
+invariant "removed-stays-away" "e is Tracked or c is None"

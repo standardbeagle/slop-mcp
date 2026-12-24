@@ -1,0 +1,74 @@
+// The startup pass over the config (Registry.ConnectFromConfig) against the first tool call and against
+// `manage_mcps unregister`, for one MCP. Startup starts a few MCPs at a time, so a call or an unregister
+// can come between Start and the MCP's turn.
+//
+// The protection: startup asks EnsureConnected, which decides under the MCP's lifecycle lock whether a
+// connection is still wanted. unprotected/ holds the same model without it.
+//
+//   statewalk check models/races/startup-connect-race.kdl               no violation
+//   statewalk check models/races/unprotected/startup-connect-race.kdl   breaks both invariants
+//
+// The forced orders are internal/registry/startup_race_test.go.
+model "startup-connect-race"
+fixture "one-configured-mcp"
+
+actor "slop" role="slop"
+
+machine "Startup" {
+    state "Waiting" initial=#true observe="ConnectFromConfig waits for a slot or for the MCP's lifecycle lock"
+    state "Done" terminal=#true observe="its turn for this MCP is over"
+    instance "s"
+
+    action "connect" environment=#true description="EnsureConnected finds the MCP tracked and not connected" {
+        move from="Waiting" to="Done"
+        roles "slop"
+        requires "e is Tracked and c is None" bound=#true
+        effect instance="c" from="None" to="Live"
+    }
+    action "skip" environment=#true description="EnsureConnected finds it connected, or gone" {
+        move from="Waiting" to="Done"
+        roles "slop"
+        requires "e is Removed or c is Live" bound=#true
+    }
+}
+
+machine "Session" {
+    state "None" initial=#true terminal=#true observe="no connection"
+    state "Live" terminal=#true observe="the MCP is connected"
+    instance "c"
+}
+
+machine "Entry" {
+    state "Tracked" initial=#true terminal=#true observe="the registry lists the MCP"
+    state "Removed" terminal=#true observe="the user unregistered it"
+    instance "e"
+
+    action "unregister" environment=#true description="Unregister: closes the session and forgets the MCP" {
+        move from="Tracked" to="Removed"
+        roles "slop"
+        requires "t in (Idle, Answered, Killed)" bound=#true
+        effect instance="c" from="Live" to="None"
+    }
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="no tool call yet"
+    state "Running" observe="a tool call is in progress on the session"
+    state "Answered" terminal=#true observe="the call returned the tool's answer"
+    state "Killed" terminal=#true observe="the session was closed under the call"
+    instance "t"
+
+    action "call" environment=#true description="a tool call; EnsureConnected connects the MCP if nothing has" {
+        move from="Idle" to="Running"
+        roles "slop"
+        requires "e is Tracked" bound=#true
+        effect instance="c" from="None" to="Live"
+    }
+    action "answer" environment=#true description="the tool answers" {
+        move from="Running" to="Answered"
+        roles "slop"
+    }
+}
+
+invariant "call-keeps-session" "count(Call, Killed) == 0"
+invariant "removed-stays-away" "e is Tracked or c is None"

@@ -2452,6 +2452,11 @@ const startupConnects = 4
 // ConnectFromConfig connects the MCPs of a config that need it, a few at a time.
 // MCPs loaded from cache are skipped (they lazy-connect on demand), except those
 // whose cached list is stale: they are connected to refresh it.
+//
+// The MCPs must be tracked already (SetConfigured or LoadCache). It runs beside
+// the first tool calls, so it only asks for a connection: an MCP a call has
+// connected meanwhile keeps its session, and one the user has unregistered
+// stays away.
 func (r *Registry) ConnectFromConfig(ctx context.Context, cfg *config.Config) error {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, startupConnects)
@@ -2474,12 +2479,10 @@ func (r *Registry) ConnectFromConfig(ctx context.Context, cfg *config.Config) er
 				r.refreshCached(ctx, mcpCfg)
 				return
 			}
-			if err := r.Connect(ctx, mcpCfg); err != nil {
+			if err := r.EnsureConnected(ctx, mcpCfg.Name); err != nil {
 				// Debug level: errors are stored in state for status queries
 				r.logger.Debug("failed to connect to MCP", "mcp_name", mcpCfg.Name, "error", err)
-				return
 			}
-			r.updateCache(mcpCfg.Name)
 		}(mcpCfg)
 	}
 	wg.Wait()
