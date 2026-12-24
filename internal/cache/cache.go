@@ -14,6 +14,7 @@ import (
 
 	"github.com/standardbeagle/slop-mcp/internal/atomicfile"
 	"github.com/standardbeagle/slop-mcp/internal/config"
+	"github.com/standardbeagle/slop-mcp/internal/filelock"
 )
 
 // CacheSchemaVersion is the current cache file schema version.
@@ -247,6 +248,26 @@ func (s *Store) GetEntry(name string) (*CacheEntry, error) {
 
 // SetEntry loads the cache, sets the entry, and saves.
 func (s *Store) SetEntry(name string, entry *CacheEntry) error {
+	return s.update(func(cf *CacheFile) { cf.Entries[name] = entry })
+}
+
+// update applies change to the cache file. Every slop-mcp on the machine shares
+// that file and each agent session runs one, so the file lock is held from the
+// load to the save: without it two processes that start together each write
+// back their own copy and drop the other's entries.
+func (s *Store) update(change func(*CacheFile)) error {
+	if s.path == "" {
+		return fmt.Errorf("cache path not configured")
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0755); err != nil {
+		return fmt.Errorf("create cache dir: %w", err)
+	}
+	unlock, err := filelock.Lock(s.path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unlock() }()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -254,8 +275,7 @@ func (s *Store) SetEntry(name string, entry *CacheEntry) error {
 	if err != nil {
 		return err
 	}
-
-	cf.Entries[name] = entry
+	change(cf)
 	return s.saveUnlocked(cf)
 }
 
