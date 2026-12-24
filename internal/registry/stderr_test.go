@@ -35,6 +35,24 @@ func TestConnectError_CarriesServerStderr(t *testing.T) {
 	assert.Contains(t, statusError(t, r, "needs-key"), fakeCrash)
 }
 
+func TestConnectError_MasksSecretsFromOutsideTheEnvBlock(t *testing.T) {
+	connect := func(t *testing.T, args ...string) {
+		r, _ := newTestRegistryWithCache(t)
+		defer r.Close()
+		cfg := fakeMCP(t, "leaky", "fail", "")
+		cfg.Env["SLOP_TEST_MCP_CRASH"] = "1"
+		cfg.Args = args
+		err := r.Connect(context.Background(), cfg)
+		require.ErrorContains(t, err, "***")
+		assert.NotContains(t, err.Error(), fakeCrash)
+	}
+	t.Run("argument", func(t *testing.T) { connect(t, "--api-key", fakeCrash) })
+	t.Run("inherited", func(t *testing.T) {
+		t.Setenv("SLOP_TEST_INHERITED_KEY", fakeCrash)
+		connect(t)
+	})
+}
+
 func TestCallError_CarriesStderrOfACrash(t *testing.T) {
 	r, _ := newTestRegistryWithCache(t)
 	defer r.Close()
