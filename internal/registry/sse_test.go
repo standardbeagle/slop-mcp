@@ -26,9 +26,26 @@ func pingServer() *mcp.Server {
 	return s
 }
 
+// streamContext records the context the client opens its event stream with.
+type streamContext struct {
+	base http.RoundTripper
+	ctx  context.Context
+}
+
+func (s *streamContext) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodGet {
+		s.ctx = req.Context()
+	}
+	return s.base.RoundTrip(req)
+}
+
 // An SSE server must still answer after the connect that opened its stream has
 // returned, whichever caller's context that connect ran under.
 func TestSSE_CallsWorkAfterConnectReturns(t *testing.T) {
+	stream := &streamContext{base: http.DefaultTransport}
+	http.DefaultTransport = stream
+	t.Cleanup(func() { http.DefaultTransport = stream.base })
+
 	server := pingServer()
 	ts := httptest.NewServer(mcp.NewSSEHandler(func(*http.Request) *mcp.Server { return server }, nil))
 	defer ts.Close()
@@ -39,9 +56,10 @@ func TestSSE_CallsWorkAfterConnectReturns(t *testing.T) {
 	connectCtx, cancelConnect := context.WithCancel(context.Background())
 	require.NoError(t, r.Connect(connectCtx, config.MCPConfig{Name: "sse", Type: "sse", URL: ts.URL}))
 	cancelConnect()
-	// Give a cancelled stream the time to be noticed: without it a call could
-	// win the race against the reader and pass.
-	time.Sleep(100 * time.Millisecond)
+	// The calls below could win a race against a cancelled stream; its context
+	// cannot.
+	require.NotNil(t, stream.ctx)
+	require.NoError(t, stream.ctx.Err(), "the stream ended with the connect")
 
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -51,6 +69,9 @@ func TestSSE_CallsWorkAfterConnectReturns(t *testing.T) {
 		assert.Equal(t, "pong", result)
 	}
 	assert.Equal(t, StateConnected, r.GetState("sse"))
+
+	require.NoError(t, r.Disconnect(context.Background(), "sse"))
+	assert.Error(t, stream.ctx.Err(), "closing the session must end its stream")
 }
 
 // A server that accepts the request but never sends its first event must not
