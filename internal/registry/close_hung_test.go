@@ -15,7 +15,7 @@ import (
 
 // connectHangingServer connects a server whose tool "hang" answers when the test
 // says so, or at its end, and whose tool "broken" fails like a dead connection.
-func connectHangingServer(t *testing.T, r *Registry, name string) (running <-chan struct{}, answer func()) {
+func connectHangingServer(t *testing.T, r *Registry, name string, more ...mcp.Middleware) (running <-chan struct{}, answer func()) {
 	t.Helper()
 	started, release := make(chan struct{}, 10), make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -37,6 +37,7 @@ func connectHangingServer(t *testing.T, r *Registry, name string) (running <-cha
 			return next(ctx, method, req)
 		}
 	})
+	server.AddReceivingMiddleware(more...)
 	connectInMemory(t, r, name, server, nil)
 	t.Cleanup(answer) // runs before the server is closed, which waits for the tool
 	return started, answer
