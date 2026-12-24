@@ -116,22 +116,49 @@ func TestStderrTail_MasksConfiguredValues(t *testing.T) {
 	assert.NotContains(t, tail.text(), "0123456789abcdef")
 }
 
-// A server's key does not have to come from its env block: it can inherit it, or
-// get it as an argument.
-func TestStderrTail_MasksInheritedAndArgumentSecrets(t *testing.T) {
-	tail := newStderrTail(nil,
-		[]string{"OPENAI_API_KEY=sk-inherited", "DATABASE_URL=postgres://app:db-password@db.example/app", "HOME=/home/someone"},
-		[]string{"--api-key", "sk-separate", "--token=sk-joined", "--header", "Authorization: Bearer sk-header",
-			"-c", `CLIENT_SECRET="sk-script" exec server`, "--dir", "/srv/data"})
-	for _, secret := range []string{"sk-inherited", "db-password", "sk-separate", "sk-joined", "sk-header", "sk-script"} {
-		_, _ = tail.Write([]byte("rejected " + secret + "\n"))
+// A server's key does not have to be a whole value of its env block: it can
+// inherit it, get it as an argument, or as a part of either.
+func TestStderrTail_MasksSecretsWhereverTheyWereGiven(t *testing.T) {
+	const secret = "sk-0123"
+	for _, text := range []string{
+		"API_KEY=" + secret, "OPENAI_APIKEY=" + secret, "accessToken=" + secret, "DB_PWD=" + secret,
+		"DATABASE_URL=postgres://app:" + secret + "@db.example/app",
+		"X_HEADERS=Authorization: Bearer " + secret,
+		"--token=" + secret,
+		"--header=Authorization: Bearer " + secret,
+		"Authorization: token " + secret,
+		"--header=X-API-Key:" + secret,
+		"--env=API_KEY=" + secret,
+		"https://host.example/mcp?api_key=" + secret + "&mode=x",
+		`{"api_key":"` + secret + `","mode":"x"}`,
+		`{\"apiKey\": \"` + secret + `\"}`,
+		`CLIENT_SECRET="` + secret + `" exec server`,
+	} {
+		name, value, ok := strings.Cut(text, "=")
+		if !ok {
+			name, value = "SETTING", text
+		}
+		for from, tail := range map[string]*stderrTail{
+			"env":       newStderrTail(map[string]string{name: value}, nil, nil),
+			"inherited": newStderrTail(nil, []string{text}, nil),
+			"argument":  newStderrTail(nil, nil, []string{"-c", text}),
+		} {
+			_, _ = tail.Write([]byte("rejected " + secret))
+			assert.Equal(t, "rejected ***", tail.text(), "%s %s", from, text)
+		}
 	}
-	_, _ = tail.Write([]byte("in /home/someone and /srv/data\n"))
-	assert.Equal(t, strings.Repeat("rejected ***\n", 6)+"in /home/someone and /srv/data", tail.text())
+	tail := newStderrTail(nil, nil, []string{"--api-key", secret})
+	_, _ = tail.Write([]byte("rejected " + secret))
+	assert.Equal(t, "rejected ***", tail.text())
+}
 
-	tail = newStderrTail(map[string]string{"AUTH_HEADER": "Bearer sk-scheme"}, nil, nil)
-	_, _ = tail.Write([]byte("sk-scheme or Bearer sk-scheme"))
-	assert.Equal(t, "*** or ***", tail.text())
+func TestStderrTail_KeepsWhatIsNoSecret(t *testing.T) {
+	const out = "4096 true someone cannot open /srv/key.pem in /srv/data"
+	tail := newStderrTail(map[string]string{"MAX_TOKENS": "4096", "USE_AUTH": "true"},
+		[]string{"MAX_TOKENS=4096", "DISABLE_AUTH=true", "GIT_AUTHOR_NAME=someone", "PWD=/srv/data", "SHIPPING=open"},
+		[]string{"--key-file", "/srv/key.pem", "--dir", "/srv/data"})
+	_, _ = tail.Write([]byte(out))
+	assert.Equal(t, out, tail.text())
 }
 
 // A secret larger than the buffer, or cut by its edge, never matches as a whole.
