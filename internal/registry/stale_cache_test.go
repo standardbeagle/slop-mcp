@@ -21,7 +21,8 @@ const fakeCrash = "Error: API_KEY is not set"
 // offers one tool, new_tool, after SLOP_TEST_MCP_DELAY; =fail exits at once.
 // With SLOP_TEST_MCP_CRASH set, =fail prints fakeCrash on stderr first, and
 // new_tool prints it and exits instead of answering. Every call of new_tool adds
-// a byte to the file SLOP_TEST_MCP_CALLS.
+// a byte to the file SLOP_TEST_MCP_CALLS. =drive-lost-session makes it the
+// driver of a statewalk model instead.
 func TestMain(m *testing.M) {
 	switch os.Getenv("SLOP_TEST_MCP") {
 	case "":
@@ -31,6 +32,9 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, fakeCrash)
 		}
 		os.Exit(1)
+	case "drive-lost-session":
+		driveLostSession()
+		os.Exit(0)
 	}
 	d, _ := time.ParseDuration(os.Getenv("SLOP_TEST_MCP_DELAY"))
 	time.Sleep(d)
