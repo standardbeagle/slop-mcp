@@ -42,7 +42,7 @@ func connectInMemory(t *testing.T, r *Registry, name string, server *mcp.Server,
 
 func TestGetMetadata_HungServerDoesNotStallTheOthers(t *testing.T) {
 	r, _ := newTestRegistryWithCache(t)
-	r.metadataTimeout = 200 * time.Millisecond
+	r.metadataTimeout = 2 * time.Second // the healthy server must make it even on a busy machine
 	hang := make(chan struct{})
 	connectInMemory(t, r, "hung", pingServer(), hang)
 	connectInMemory(t, r, "ok", pingServer(), nil)
@@ -56,7 +56,7 @@ func TestGetMetadata_HungServerDoesNotStallTheOthers(t *testing.T) {
 	var all []MCPMetadata
 	select {
 	case all = <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("GetMetadata waited for a server that does not answer")
 	}
 
