@@ -314,10 +314,12 @@ const loginTimeout = 5 * time.Minute
 
 // noAnswer is the error of a login that ended without an answer from the
 // browser. A client that starts slop-mcp rarely shows its stderr, so the user may
-// never have seen the URL; a terminal shows it.
+// never have seen the URL; a terminal shows it. The name stays out of the command:
+// it can hold anything, and the command is there to be pasted into a shell.
 func (f *OAuthFlow) noAnswer(why error) error {
-	return fmt.Errorf("no answer from the browser (%w). If none opened, run `slop-mcp mcp auth login %q` in a terminal on this machine, "+
-		"which prints the sign-in URL, and then reconnect the MCP. That command knows the MCPs of the config files", why, f.ServerName)
+	return fmt.Errorf("no answer from the browser for MCP %q (%w). If none opened, run `slop-mcp mcp auth login NAME` with its name "+
+		"in a terminal on this machine, which prints the sign-in URL, and then reconnect the MCP. "+
+		"That command only knows MCPs from a config file: add one that was registered in memory with `slop-mcp mcp add` first", f.ServerName, why)
 }
 
 func (f *OAuthFlow) registerClient(ctx context.Context, endpoint, redirectURI string) (*oauthex.ClientRegistrationResponse, error) {
