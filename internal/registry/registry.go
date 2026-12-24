@@ -696,6 +696,19 @@ func (r *Registry) Connect(ctx context.Context, cfg config.MCPConfig) error {
 	return r.connectLocked(ctx, cfg)
 }
 
+// afterCancel returns the state to go back to when a connect attempt that began
+// in s was given up by its caller. An MCP that was between connections becomes
+// configured, so that the next call connects it.
+func (s mcpState) afterCancel(cfg config.MCPConfig) *mcpState {
+	switch s.state {
+	case StateCached, StateError, StateNeedsAuth:
+	default:
+		s.state, s.err = StateConfigured, nil
+	}
+	s.config = cfg
+	return &s
+}
+
 // connectLocked performs the actual connection. Callers must hold the per-MCP
 // connect mutex. The registry lock is only held for short, panic-safe state
 // and map updates; all network I/O (OAuth refresh, transport connect, tool
@@ -706,8 +719,10 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	// attempts since the last successful connect and is reset on success.
 	r.mu.Lock()
 	prevAttempts := 0
+	before := mcpState{state: StateConfigured}
 	if s, ok := r.states[cfg.Name]; ok {
 		prevAttempts = s.reconnectAttempts
+		before = *s
 	}
 	r.states[cfg.Name] = &mcpState{
 		config:            cfg,
@@ -718,6 +733,14 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 
 	// Helper to set error state
 	setError := func(err error, state MCPState) error {
+		// The caller gave up, which says nothing about the server. Recording a
+		// failure would refuse every other caller for ErrorRetryInterval.
+		if ctx.Err() != nil {
+			r.mu.Lock()
+			r.states[cfg.Name] = before.afterCancel(cfg)
+			r.mu.Unlock()
+			return err
+		}
 		r.mu.Lock()
 		r.states[cfg.Name] = &mcpState{
 			config:            cfg,
