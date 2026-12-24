@@ -697,11 +697,14 @@ func (r *Registry) Connect(ctx context.Context, cfg config.MCPConfig) error {
 }
 
 // afterCancel returns the state to go back to when a connect attempt that began
-// in s was given up by its caller. An MCP that was between connections becomes
-// configured, so that the next call connects it.
+// in s was given up by its caller. An MCP that was between connections, or
+// waited for a login, becomes configured, so that the next call connects it: no
+// call connects from those states, and the caller may just have logged in.
 func (s mcpState) afterCancel(cfg config.MCPConfig) *mcpState {
 	switch s.state {
-	case StateCached, StateError, StateNeedsAuth:
+	case StateConnected: // its session was not replaced
+		return &s
+	case StateCached, StateError:
 	default:
 		s.state, s.err = StateConfigured, nil
 	}
@@ -734,8 +737,9 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	// Helper to set error state
 	setError := func(err error, state MCPState) error {
 		// The caller gave up, which says nothing about the server. Recording a
-		// failure would refuse every other caller for ErrorRetryInterval.
-		if ctx.Err() != nil {
+		// failure would refuse every other caller for ErrorRetryInterval. A
+		// deadline is different: the server had its time and did not answer.
+		if errors.Is(ctx.Err(), context.Canceled) {
 			r.mu.Lock()
 			r.states[cfg.Name] = before.afterCancel(cfg)
 			r.mu.Unlock()
@@ -829,6 +833,13 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	indexCtx, indexCancel := context.WithTimeout(ctx, timeout)
 	defer indexCancel()
 	tools, indexErr := fetchTools(indexCtx, cfg.Name, session)
+	if indexErr != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// Nothing lists the tools again once the MCP is connected.
+		if cerr := session.Close(); cerr != nil {
+			r.logger.Debug("closing session of a cancelled connect", "mcp_name", cfg.Name, "error", cerr)
+		}
+		return setError(fmt.Errorf("failed to connect to MCP %s: %w", cfg.Name, indexErr), StateError)
+	}
 	if indexErr != nil {
 		r.logger.Warn("failed to index tools", "mcp_name", cfg.Name, "error", indexErr)
 	}

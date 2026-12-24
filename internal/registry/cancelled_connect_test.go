@@ -1,11 +1,16 @@
 package registry
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +23,11 @@ func startingServer(t *testing.T) (cfg config.MCPConfig, attempts chan struct{},
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	attempts, answer = make(chan struct{}, 16), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		if !bytes.Contains(body, []byte(`"initialize"`)) {
+			w.WriteHeader(http.StatusAccepted) // such as the client's note that it cancelled
+			return
+		}
 		attempts <- struct{}{}
 		select {
 		case <-answer:
@@ -63,15 +73,22 @@ func TestEnsureConnected_CancelIsNotAServerFailure(t *testing.T) {
 	}
 }
 
-// Reconnect drops the session first. Giving up then must not leave the MCP
-// disconnected, a state no call connects from.
+// A reconnect starts from "disconnected", which it caused itself, or, after a
+// login, from "needs auth". No call connects from those states, so giving up
+// must not leave the MCP there.
 func TestReconnect_CancelLeavesItConnectable(t *testing.T) {
+	for _, before := range []MCPState{StateDisconnected, StateNeedsAuth} {
+		t.Run(string(before), func(t *testing.T) { cancelledReconnect(t, before) })
+	}
+}
+
+func cancelledReconnect(t *testing.T, before MCPState) {
 	cfg, attempts, answer := startingServer(t)
 	r, _ := newTestRegistryWithCache(t)
 	defer r.Close()
 	r.SetConfigured(cfg)
 	r.mu.Lock()
-	r.states["srv"].state = StateDisconnected // as Reconnect's own disconnect leaves it
+	r.states["srv"].state = before
 	r.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -86,4 +103,62 @@ func TestReconnect_CancelLeavesItConnectable(t *testing.T) {
 	close(answer)
 	require.Error(t, r.EnsureConnected(context.Background(), "srv"))
 	assert.NotEmpty(t, attempts, "the next caller was refused without asking the server")
+}
+
+// The caller gives up when the server has connected and is listing its tools.
+// Keeping that session would leave the MCP connected without any tools.
+func TestEnsureConnected_CancelDuringToolList(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	listing := make(chan struct{})
+	var once sync.Once
+	server := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "1"}, nil)
+	mcp.AddTool(server, &mcp.Tool{Name: "tool", Description: "d"},
+		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{}, nil, nil
+		})
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				first := false
+				once.Do(func() { first = true })
+				if first {
+					close(listing)
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
+	t.Cleanup(srv.Close)
+	r, _ := newTestRegistryWithCache(t)
+	defer r.Close()
+	r.SetConfigured(config.MCPConfig{Name: "srv", Type: "http", URL: srv.URL, Timeout: "20s"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.EnsureConnected(ctx, "srv") }()
+	<-listing
+	cancel()
+	require.Error(t, <-done)
+	assert.Equal(t, StateConfigured, r.GetState("srv"))
+
+	require.NoError(t, r.EnsureConnected(context.Background(), "srv"))
+	assert.Equal(t, []string{"tool"}, toolNames(r, "srv"))
+}
+
+// A server that does not answer in the time its caller had did fail.
+func TestEnsureConnected_DeadlineIsAFailure(t *testing.T) {
+	cfg, _, answer := startingServer(t)
+	r, _ := newTestRegistryWithCache(t)
+	defer r.Close()
+	r.SetConfigured(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	require.Error(t, r.EnsureConnected(ctx, "srv"))
+	close(answer)
+	assert.Equal(t, StateError, r.GetState("srv"))
 }
