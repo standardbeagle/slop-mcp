@@ -725,12 +725,23 @@ func (r *Registry) Status() []MCPFullStatus {
 
 // Connect connects to an MCP server and registers it.
 // Connection lifecycle for a given MCP name is serialized via a per-MCP mutex.
+//
+// An MCP of that name that is connected, or known from the cache, stays as it is
+// until the new one has connected and listed its tools. If it does not, nothing
+// changes. Calls go on on a connection; they wait if there is none yet.
 func (r *Registry) Connect(ctx context.Context, cfg config.MCPConfig) error {
 	release, err := r.acquireConnectMu(ctx, cfg.Name)
 	if err != nil {
 		return err
 	}
 	defer release()
+	switch r.GetState(cfg.Name) {
+	case StateConnected, StateCached:
+		if err := r.dialLocked(ctx, cfg, true); err != nil {
+			return fmt.Errorf("%w\nMCP %s stays as it was; unregister it first to replace it anyway", err, cfg.Name)
+		}
+		return nil
+	}
 	return r.connectLocked(ctx, cfg)
 }
 
@@ -740,8 +751,6 @@ func (r *Registry) Connect(ctx context.Context, cfg config.MCPConfig) error {
 // call connects from those states, and the caller may just have logged in.
 func (s mcpState) afterCancel(cfg config.MCPConfig) *mcpState {
 	switch s.state {
-	case StateConnected: // its session was not replaced
-		return &s
 	case StateCached, StateError:
 	case StateReconnecting: // whose loop may have ended meanwhile
 		s.state = StateError
@@ -757,6 +766,12 @@ func (s mcpState) afterCancel(cfg config.MCPConfig) *mcpState {
 // and map updates; all network I/O (OAuth refresh, transport connect, tool
 // listing) happens outside any registry lock.
 func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) error {
+	return r.dialLocked(ctx, cfg, false)
+}
+
+// dialLocked is connectLocked. With keep, the MCP's state changes only once
+// there is a session to replace its own with, and a failure is not recorded.
+func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bool) error {
 	// Track state: set to connecting (short critical section). Preserve the
 	// reconnect attempt counter across the state replacement -- it counts
 	// attempts since the last successful connect and is reset on success.
@@ -767,15 +782,21 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 		prevAttempts = s.reconnectAttempts
 		before = *s
 	}
-	r.states[cfg.Name] = &mcpState{
+	connecting := &mcpState{
 		config:            cfg,
 		state:             StateConnecting,
 		reconnectAttempts: prevAttempts,
+	}
+	if !keep {
+		r.states[cfg.Name] = connecting
 	}
 	r.mu.Unlock()
 
 	// Helper to set error state
 	setError := func(err error, state MCPState) error {
+		if keep {
+			return err
+		}
 		// The caller gave up, which says nothing about the server. Recording a
 		// failure would refuse every other caller for ErrorRetryInterval. A
 		// deadline is different: the server had its time and did not answer.
@@ -883,10 +904,10 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	indexCtx, indexCancel := context.WithTimeout(ctx, timeout)
 	defer indexCancel()
 	tools, indexErr := fetchTools(indexCtx, cfg.Name, session)
-	if indexErr != nil && ctx.Err() != nil {
+	if indexErr != nil && (ctx.Err() != nil || keep && offersTools(session)) {
 		// Nothing lists the tools again once the MCP is connected, so this session
-		// is of no use. Closing it can hang as the listing did, and every later
-		// call to this MCP waits for us.
+		// is of no use, or of less than the one it would replace. Closing it can
+		// hang as the listing did, and every later call to this MCP waits for us.
 		go func() {
 			if cerr := session.Close(); cerr != nil {
 				r.logger.Debug("closing session of an abandoned connect", "mcp_name", cfg.Name, "error", cerr)
@@ -894,9 +915,19 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 		}()
 		return setError(fmt.Errorf("failed to connect to MCP %s: %w", cfg.Name, indexErr), StateError)
 	}
+	if keep {
+		// From here on calls wait for the new session: they are checked against
+		// its tools.
+		r.mu.Lock()
+		if !r.closed {
+			r.states[cfg.Name] = connecting
+		}
+		r.mu.Unlock()
+	}
 	if indexErr != nil {
 		r.logger.Warn("failed to index tools", "mcp_name", cfg.Name, "error", indexErr)
-	} else {
+	}
+	if indexErr == nil || keep { // the tools of a server it replaces are not its own
 		// Index them before the session can be seen: a call that finds it
 		// connected is checked against this index, and refused on an older one.
 		r.mu.Lock()
@@ -2254,6 +2285,13 @@ func (r *Registry) listNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// offersTools tells whether a server says it has tools. One that has none may
+// answer the request for the list with an error.
+func offersTools(session *mcp.ClientSession) bool {
+	init := session.InitializeResult()
+	return init != nil && init.Capabilities != nil && init.Capabilities.Tools != nil
 }
 
 // fetchTools lists the tools of a session and converts them to ToolInfo.
