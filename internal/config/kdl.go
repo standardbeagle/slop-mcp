@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +14,7 @@ import (
 	kdl "github.com/sblinch/kdl-go"
 
 	"github.com/standardbeagle/slop-mcp/internal/atomicfile"
+	"github.com/standardbeagle/slop-mcp/internal/filelock"
 )
 
 const (
@@ -457,51 +460,78 @@ func AddMCPToFile(path, name, command string, args []string) error {
 
 // AddMCPConfigToFile adds a full MCP configuration to a KDL file.
 func AddMCPConfigToFile(path string, mcp MCPConfig) error {
-	// Load existing config or create new
-	cfg, err := loadConfigFile(path, SourceProject)
-	if err != nil {
-		return err
-	}
-
-	mcp.Type = inferMCPType(mcp.Type, mcp.Command, mcp.URL)
-
-	// Add the new MCP
-	cfg.MCPs[mcp.Name] = mcp
-
-	// Write back to file
-	return WriteConfigFile(path, cfg)
+	return AddMCPConfigsToFile(path, map[string]MCPConfig{mcp.Name: mcp})
 }
 
 // AddMCPConfigsToFile adds multiple MCP configurations to a KDL file with one
 // atomic write. Each MCP name is taken from the map key.
 func AddMCPConfigsToFile(path string, mcps map[string]MCPConfig) error {
-	cfg, err := loadConfigFile(path, SourceProject)
-	if err != nil {
-		return err
-	}
-
-	for name, mcp := range mcps {
-		mcp.Name = name
-		mcp.Type = inferMCPType(mcp.Type, mcp.Command, mcp.URL)
-		cfg.MCPs[name] = mcp
-	}
-
-	return WriteConfigFile(path, cfg)
+	return updateConfigFile(path, func(cfg *Config) error {
+		for name, mcp := range mcps {
+			mcp.Name = name
+			mcp.Type = inferMCPType(mcp.Type, mcp.Command, mcp.URL)
+			cfg.MCPs[name] = mcp
+		}
+		return nil
+	})
 }
 
 // RemoveMCPFromFile removes an MCP configuration from a KDL file.
 func RemoveMCPFromFile(path, name string) error {
+	return updateConfigFile(path, func(cfg *Config) error {
+		if _, ok := cfg.MCPs[name]; !ok {
+			return fmt.Errorf("MCP %q not found in %s", name, path)
+		}
+		delete(cfg.MCPs, name)
+		return nil
+	})
+}
+
+// updateConfigFile applies change to a config file. The lock is held from the
+// load to the write, so two processes that add servers at the same time both
+// keep theirs.
+func updateConfigFile(path string, change func(*Config) error) error {
+	lockPath, err := configLockPath(path)
+	if err != nil {
+		return err
+	}
+	unlock, err := filelock.Lock(lockPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unlock() }()
+
 	cfg, err := loadConfigFile(path, SourceProject)
 	if err != nil {
 		return err
 	}
-
-	if _, ok := cfg.MCPs[name]; !ok {
-		return fmt.Errorf("MCP %q not found in %s", name, path)
+	if err := change(cfg); err != nil {
+		return err
 	}
-
-	delete(cfg.MCPs, name)
 	return WriteConfigFile(path, cfg)
+}
+
+// configLockPath names the lock for a config file. It is in the user's
+// slop-mcp directory, not beside the config, so that a project does not get a
+// stray file to commit or ignore.
+func configLockPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(dir, filepath.Base(abs))
+	}
+	userDir := UserConfigDirPath()
+	if userDir == "" {
+		return "", fmt.Errorf("user config directory not found")
+	}
+	dir := filepath.Join(userDir, "locks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(abs))
+	return filepath.Join(dir, hex.EncodeToString(sum[:8])), nil
 }
 
 // WriteConfigFile writes a config to a KDL file atomically, with MCP blocks

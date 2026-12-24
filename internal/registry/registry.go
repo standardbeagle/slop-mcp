@@ -2552,12 +2552,23 @@ func (r *Registry) getValidToken(ctx context.Context, serverName string) *auth.M
 		return nil
 	}
 
+	return r.refreshStoredToken(ctx, store, token)
+}
+
+// refreshStoredToken renews an expired token that was just read from store and
+// saves the result. It returns nil if there is no usable token any more.
+func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStore, token *auth.MCPToken) *auth.MCPToken {
+	serverName := token.ServerName
+
 	// Take a cross-process lock around the re-check + refresh + save so two
 	// slop-mcp processes cannot both spend the same rotating refresh token.
 	if unlock, lerr := store.Lock(); lerr == nil {
 		defer func() { _ = unlock() }()
 		// Re-read under the lock: another process may have just refreshed.
-		if fresh, ferr := store.GetToken(serverName); ferr == nil && fresh != nil {
+		if fresh, ferr := store.GetToken(serverName); ferr == nil {
+			if fresh == nil {
+				return nil // logged out while we waited: a refresh would undo that
+			}
 			if !fresh.IsExpired() {
 				return fresh
 			}
@@ -2581,8 +2592,9 @@ func (r *Registry) getValidToken(ctx context.Context, serverName string) *auth.M
 	}
 
 	// Save the refreshed token
-	if err := store.SetToken(newToken); err != nil {
-		// Failed to save but token is still valid for this request
+	if err := store.SetTokenLocked(newToken); err != nil {
+		// Still valid for this request, but the stored refresh token may be spent.
+		r.logger.Warn("refreshed OAuth token was not saved", "mcp_name", serverName, "error", err)
 		return newToken
 	}
 

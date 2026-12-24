@@ -140,23 +140,38 @@ func (s *TokenStore) GetToken(serverName string) (*MCPToken, error) {
 	return tf.Tokens[serverName], nil
 }
 
-// SetToken stores a token for an MCP server. The lock is held across the
-// load-modify-save cycle so concurrent updates cannot lose writes.
+// SetToken stores a token for an MCP server.
 func (s *TokenStore) SetToken(token *MCPToken) error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-
-	tf, err := s.loadUnlocked()
-	if err != nil {
-		return err
-	}
-	tf.Tokens[token.ServerName] = token
-	return s.saveUnlocked(tf)
+	return s.update(func(tf *TokenFile) { tf.Tokens[token.ServerName] = token })
 }
 
-// DeleteToken removes a token for an MCP server. The lock is held across the
-// load-modify-save cycle so concurrent updates cannot lose writes.
+// SetTokenLocked is SetToken for a caller that already holds Lock. SetToken
+// would wait for that lock forever.
+func (s *TokenStore) SetTokenLocked(token *MCPToken) error {
+	return s.updateLocked(func(tf *TokenFile) { tf.Tokens[token.ServerName] = token })
+}
+
+// DeleteToken removes a token for an MCP server.
 func (s *TokenStore) DeleteToken(serverName string) error {
+	return s.update(func(tf *TokenFile) { delete(tf.Tokens, serverName) })
+}
+
+// update applies change to the token file under the cross-process lock, so a
+// login or logout neither drops a token another process is saving nor is undone
+// by a refresh that is still running there.
+//
+// Lock order: the file lock, then storeMu. A refresh holds the file lock while
+// it reads the store, so taking storeMu first would deadlock with it.
+func (s *TokenStore) update(change func(*TokenFile)) error {
+	unlock, err := s.Lock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unlock() }()
+	return s.updateLocked(change)
+}
+
+func (s *TokenStore) updateLocked(change func(*TokenFile)) error {
 	storeMu.Lock()
 	defer storeMu.Unlock()
 
@@ -164,7 +179,7 @@ func (s *TokenStore) DeleteToken(serverName string) error {
 	if err != nil {
 		return err
 	}
-	delete(tf.Tokens, serverName)
+	change(tf)
 	return s.saveUnlocked(tf)
 }
 
