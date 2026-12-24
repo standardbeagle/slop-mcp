@@ -281,6 +281,7 @@ type Registry struct {
 	closeWait         time.Duration             // defaultCloseWait, shorter in tests
 	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
 	pingTimeout       time.Duration             // DefaultHealthCheckTimeout, shorter in tests
+	backoff           func(int) time.Duration   // calculateBackoff, controlled by tests
 }
 
 // newRegistry initialises a Registry and seeds the atomic index pointer.
@@ -290,6 +291,7 @@ func newRegistry(r *Registry) *Registry {
 	r.closeWait = defaultCloseWait
 	r.failed = make(map[*mcpConnection]string)
 	r.pingTimeout = DefaultHealthCheckTimeout
+	r.backoff = calculateBackoff
 	return r
 }
 
@@ -540,10 +542,10 @@ func (r *Registry) ensureSnapshot(mcpName string) (cur MCPState, cfg config.MCPC
 // StateCached and StateConfigured MCPs connect on demand. StateConnecting waits
 // on the per-MCP connect mutex for the in-flight attempt and re-checks the
 // outcome. StateError retries at most once per ErrorRetryInterval; within the
-// window it fails fast with the stored error (no connect storm). StateDisconnected
-// is deliberately excluded: it only arises from an explicit unregister
-// (manage_mcps) or transiently during Reconnect, so auto-connecting would
-// resurrect MCPs the user removed.
+// window it fails fast with the stored error (no connect storm). So does
+// StateReconnecting: the next attempt of the background reconnect may be a minute
+// away. StateDisconnected is deliberately excluded: it only arises from an
+// explicit disconnect, so auto-connecting would resurrect MCPs the user removed.
 func (r *Registry) EnsureConnected(ctx context.Context, mcpName string) error {
 	cur, _, lastFailure, lastErr, exists := r.ensureSnapshot(mcpName)
 	if !exists {
@@ -554,7 +556,7 @@ func (r *Registry) EnsureConnected(ctx context.Context, mcpName string) error {
 		return nil
 	case StateCached, StateConfigured, StateConnecting:
 		// Proceed to the serialized section.
-	case StateError:
+	case StateError, StateReconnecting:
 		if !lastFailure.IsZero() && time.Since(lastFailure) < ErrorRetryInterval {
 			return fmt.Errorf("MCP %s is in error state (retry in %s): %w",
 				mcpName, (ErrorRetryInterval - time.Since(lastFailure)).Round(time.Second), lastErr)
@@ -582,7 +584,7 @@ func (r *Registry) EnsureConnected(ctx context.Context, mcpName string) error {
 		return nil
 	case StateCached, StateConfigured:
 		// Proceed to connect.
-	case StateError:
+	case StateError, StateReconnecting:
 		// A concurrent attempt just failed; don't pile on within the window.
 		if !lastFailure.IsZero() && time.Since(lastFailure) < ErrorRetryInterval {
 			return fmt.Errorf("MCP %s is in error state (retry in %s): %w",
@@ -695,7 +697,7 @@ func (r *Registry) Status() []MCPFullStatus {
 		}
 
 		// Add error message if in error state
-		if (state.state == StateError || state.state == StateNeedsAuth) && state.err != nil {
+		if (state.state == StateError || state.state == StateReconnecting || state.state == StateNeedsAuth) && state.err != nil {
 			status.Error = state.err.Error()
 		}
 
@@ -741,6 +743,8 @@ func (s mcpState) afterCancel(cfg config.MCPConfig) *mcpState {
 	case StateConnected: // its session was not replaced
 		return &s
 	case StateCached, StateError:
+	case StateReconnecting: // whose loop may have ended meanwhile
+		s.state = StateError
 	default:
 		s.state, s.err = StateConfigured, nil
 	}
@@ -955,14 +959,14 @@ func (r *Registry) Disconnect(ctx context.Context, name string) error {
 	}
 	defer release()
 
-	return r.disconnectLocked(name, true)
+	return r.disconnectLocked(name, StateDisconnected, true)
 }
 
-// disconnectLocked disconnects an MCP server. Callers must either hold the
-// per-MCP connect mutex or be the public Disconnect wrapper above.
-// asked: someone wants it gone, so calls on connections that failed before end
-// as well.
-func (r *Registry) disconnectLocked(name string, asked bool) error {
+// disconnectLocked disconnects an MCP server and leaves it in the given state.
+// Callers must either hold the per-MCP connect mutex or be the public Disconnect
+// wrapper above. asked: someone wants it gone, so calls on connections that failed
+// before end as well.
+func (r *Registry) disconnectLocked(name string, next MCPState, asked bool) error {
 	r.mu.Lock()
 
 	var closing []*mcpConnection
@@ -977,12 +981,12 @@ func (r *Registry) disconnectLocked(name string, asked bool) error {
 	}
 	closing = append(closing, conn)
 
-	// Update state to disconnected (preserve config for potential reconnect,
-	// and the attempt counter so reconnect loops keep an accurate count)
+	// Update state (preserve config for potential reconnect, and the attempt
+	// counter so reconnect loops keep an accurate count)
 	if state, exists := r.states[name]; exists {
 		r.states[name] = &mcpState{
 			config:            state.config,
-			state:             StateDisconnected,
+			state:             next,
 			reconnectAttempts: state.reconnectAttempts,
 		}
 	}
@@ -1072,8 +1076,9 @@ func (r *Registry) reconnectLocked(ctx context.Context, name string, asked bool)
 	}
 
 	// Disconnect if currently connected (ignore errors - might not be connected).
-	// reconnectLocked already holds the per-MCP semaphore.
-	_ = r.disconnectLocked(name, asked)
+	// Closing the old session can take a while; a call that comes in meanwhile
+	// waits for the new one instead of being refused.
+	_ = r.disconnectLocked(name, StateConnecting, asked)
 
 	// Reconnect with the stored config (will pick up new auth token)
 	return r.connectLocked(ctx, cfg)
@@ -1084,109 +1089,140 @@ func (r *Registry) reconnectLocked(ctx context.Context, name string, asked bool)
 // Returns nil on successful reconnection, or the last error if all retries failed.
 // If maxRetries is 0, uses the config's MaxRetries value (defaults to DefaultMaxRetries=5).
 // To disable retries entirely, set cfg.MaxRetries to -1.
+//
+// The connect lock is held for the attempts, not for the delays between them, so
+// a call can connect the MCP meanwhile. The loop ends when someone has done
+// that, has unregistered the MCP, or when the server wants a login.
 func (r *Registry) ReconnectWithBackoff(ctx context.Context, name string, maxRetries int) error {
-	// Serialize against other connection lifecycle operations so concurrent
-	// reconnects cannot interleave Disconnect/Connect or corrupt attempt counts.
+	maxRetries, done, err := r.beginReconnecting(ctx, name, maxRetries)
+	if done || err != nil {
+		return err
+	}
+	for attempt := 1; ; attempt++ {
+		select {
+		case <-ctx.Done():
+			r.stopReconnecting(name, ctx.Err())
+			return ctx.Err()
+		case <-time.After(r.backoff(attempt)):
+		}
+		if ctx.Err() != nil { // both were ready
+			r.stopReconnecting(name, ctx.Err())
+			return ctx.Err()
+		}
+		if done, err := r.reconnectAttempt(ctx, name, attempt, maxRetries); done {
+			return err
+		}
+	}
+}
+
+// beginReconnecting marks an MCP as reconnecting and returns how many attempts
+// it gets. done is true if it is connected already.
+func (r *Registry) beginReconnecting(ctx context.Context, name string, maxRetries int) (retries int, done bool, err error) {
 	release, err := r.acquireConnectMu(ctx, name)
 	if err != nil {
-		return err
+		return 0, false, err
+	}
+	defer release()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	state, exists := r.states[name]
+	if !exists {
+		return 0, false, fmt.Errorf("MCP not configured: %s", name)
+	}
+	switch state.state { // it may have changed while this waited for its turn
+	case StateConnected:
+		return 0, true, nil
+	case StateNeedsAuth, StateDisconnected:
+		return 0, false, fmt.Errorf("not reconnecting MCP %s: it is in state %s", name, state.state)
+	}
+
+	// maxRetries==0 defers to config; a negative argument (or config value)
+	// means auto-reconnect is disabled.
+	if maxRetries == 0 {
+		maxRetries = state.config.MaxRetries
+		if maxRetries == 0 {
+			maxRetries = DefaultMaxRetries
+		}
+	}
+	if maxRetries < 0 {
+		return 0, false, fmt.Errorf("auto-reconnect disabled for MCP %s", name)
+	}
+	state.state = StateReconnecting
+	return maxRetries, false, nil
+}
+
+// reconnectAttempt connects an MCP that still needs it. done is true when there
+// is nothing left to try; err is then the outcome of the whole reconnect.
+func (r *Registry) reconnectAttempt(ctx context.Context, name string, attempt, maxRetries int) (done bool, err error) {
+	release, err := r.acquireConnectMu(ctx, name)
+	if err != nil {
+		r.stopReconnecting(name, ctx.Err())
+		return true, err
 	}
 	defer release()
 
-	// Get the config and current state
-	r.mu.RLock()
+	r.mu.Lock()
 	state, exists := r.states[name]
-	var (
-		cfg             config.MCPConfig
-		currentAttempts int
-		connected       bool
-	)
-	if exists {
-		cfg = state.config
-		connected = state.state == StateConnected
-		currentAttempts = state.reconnectAttempts
-	}
-	r.mu.RUnlock()
 	if !exists {
-		return fmt.Errorf("MCP not configured: %s", name)
-	}
-	if connected {
-		return nil // a call reconnected it while this waited for its turn
-	}
-
-	// Determine max retries. maxRetries==0 defers to config; a negative
-	// argument (or config value) means auto-reconnect is disabled.
-	if maxRetries == 0 {
-		if cfg.MaxRetries > 0 {
-			maxRetries = cfg.MaxRetries
-		} else if cfg.MaxRetries == 0 {
-			maxRetries = DefaultMaxRetries
-		} else {
-			// MaxRetries < 0 means disabled
-			return fmt.Errorf("auto-reconnect disabled for MCP %s", name)
-		}
-	} else if maxRetries < 0 {
-		return fmt.Errorf("auto-reconnect disabled for MCP %s", name)
-	}
-
-	// Update state to reconnecting
-	r.mu.Lock()
-	if s, ok := r.states[name]; ok {
-		s.state = StateReconnecting
-	}
-	r.mu.Unlock()
-
-	var lastErr error
-	for attempt := 1; attempt <= maxRetries; attempt++ {
-		// Calculate backoff delay
-		backoff := calculateBackoff(attempt)
-
-		// Update state with attempt count
-		r.mu.Lock()
-		if s, ok := r.states[name]; ok {
-			s.reconnectAttempts = currentAttempts + attempt
-			s.lastReconnect = time.Now()
-		}
 		r.mu.Unlock()
-
-		// Wait for backoff (respecting context cancellation)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(backoff):
-		}
-
-		// Attempt reconnection (we already hold the per-MCP connect mutex)
-		err := r.reconnectLocked(ctx, name, false)
-		if err == nil {
-			// Success - reset reconnection attempts
-			r.mu.Lock()
-			if s, ok := r.states[name]; ok {
-				s.reconnectAttempts = 0
-			}
-			r.mu.Unlock()
-			return nil
-		}
-
-		lastErr = err
-		// Debug level: transient failures during reconnection, final state stored for queries
-		r.logger.Debug("reconnect attempt failed",
-			"mcp_name", name,
-			"attempt", attempt,
-			"max_retries", maxRetries,
-			"error", err)
+		return true, fmt.Errorf("MCP not configured: %s", name)
 	}
-
-	// All retries exhausted - update state to error
-	r.mu.Lock()
-	if s, ok := r.states[name]; ok {
-		s.state = StateError
-		s.err = fmt.Errorf("reconnection failed after %d attempts: %w", maxRetries, lastErr)
-		s.lastFailure = time.Now()
+	switch state.state {
+	case StateReconnecting, StateError: // a call may have tried and failed
+	case StateConnected:
+		r.mu.Unlock()
+		return true, nil
+	default:
+		defer r.mu.Unlock()
+		return true, fmt.Errorf("reconnecting MCP %s ended: it is in state %s", name, state.state)
 	}
+	state.reconnectAttempts++
+	state.lastReconnect = time.Now()
 	r.mu.Unlock()
 
-	return fmt.Errorf("reconnection failed after %d attempts: %w", maxRetries, lastErr)
+	err = r.reconnectLocked(ctx, name, false)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state, exists = r.states[name]
+	if !exists {
+		return true, err
+	}
+	if err == nil {
+		state.reconnectAttempts = 0
+		return true, nil
+	}
+	// Debug level: transient failures during reconnection, final state stored for queries
+	r.logger.Debug("reconnect attempt failed",
+		"mcp_name", name,
+		"attempt", attempt,
+		"max_retries", maxRetries,
+		"error", err)
+	if state.state != StateError {
+		return true, err // it needs a login, which no further attempt brings
+	}
+	if attempt < maxRetries {
+		state.state = StateReconnecting // keeps the error and its time for calls
+		return false, nil
+	}
+	state.err = fmt.Errorf("reconnection failed after %d attempts: %w", maxRetries, err)
+	return true, state.err
+}
+
+// stopReconnecting leaves an MCP whose reconnect was given up as a failed one:
+// the next call, or the next background check, takes it from there.
+func (r *Registry) stopReconnecting(name string, cause error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state, exists := r.states[name]
+	if !exists || state.state != StateReconnecting {
+		return
+	}
+	state.state = StateError
+	if state.err == nil {
+		state.err = cause
+	}
 }
 
 // calculateBackoff returns the backoff duration for a given retry attempt.
@@ -1575,12 +1611,13 @@ func (r *Registry) GetMetadata(ctx context.Context, names ...string) []MCPMetada
 
 		// Without a session the index has the tools: from the cache, or from the
 		// session that was lost.
-		if state.state == StateCached || state.state == StateError {
+		lost := state.state == StateError || state.state == StateReconnecting
+		if state.state == StateCached || lost {
 			metadata.Tools = index.GetAllForMCP(name)
 		}
 
 		// Add error message if in error state
-		if state.state == StateError && state.err != nil {
+		if lost && state.err != nil {
 			metadata.Error = state.err.Error()
 		}
 
@@ -1862,7 +1899,7 @@ func (r *Registry) connectionFor(ctx context.Context, mcpName, toolName string) 
 	r.HasLiveSession(mcpName)
 	state := r.GetState(mcpName)
 	switch state {
-	case StateCached, StateConfigured, StateConnecting, StateError:
+	case StateCached, StateConfigured, StateConnecting, StateReconnecting, StateError:
 		if err := r.EnsureConnected(ctx, mcpName); err != nil {
 			return nil, fmt.Errorf("lazy-connect failed for MCP %s: %w", mcpName, err)
 		}
