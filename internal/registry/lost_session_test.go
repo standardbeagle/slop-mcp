@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -61,7 +62,11 @@ func TestLostSession_ServerDiedWhileIdle(t *testing.T) {
 	conn := r.connections["idle"]
 	r.mu.RUnlock()
 	require.NoError(t, conn.transport.(*mcp.CommandTransport).Command.Process.Kill())
-	<-conn.ended
+	select {
+	case <-conn.ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the session did not end with its server")
+	}
 
 	_, err := r.ExecuteTool(context.Background(), "idle", "new_tool", nil)
 	require.NoError(t, err)
@@ -88,6 +93,10 @@ func TestLostSession_CrashInACall(t *testing.T) {
 		assert.Len(t, ran, i+1, "each call reached the server exactly once")
 		assert.Equal(t, StateError, r.GetState("crasher"))
 		assert.Equal(t, []string{"new_tool"}, toolNames(r, "crasher"))
+		metadata := r.GetMetadata(context.Background())
+		require.Len(t, metadata, 1)
+		assert.Len(t, metadata[0].Tools, 1)
+		assert.NotEmpty(t, metadata[0].Error)
 	}
 }
 

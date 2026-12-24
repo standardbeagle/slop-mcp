@@ -115,7 +115,9 @@ func TestGetMetadata_AsksAllAtOnce(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 
-	for _, metadata := range r.GetMetadata(context.Background()) {
+	all := r.GetMetadata(context.Background())
+	require.Len(t, all, 2)
+	for _, metadata := range all {
 		assert.Empty(t, metadata.Error)
 		assert.Len(t, metadata.Tools, 1)
 	}
