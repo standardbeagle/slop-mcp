@@ -1,3 +1,5 @@
+// Left out on purpose: Unregister may close a session that a call still uses.
+// The user removed that MCP, so the call is meant to fail.
 // The startup pass over the config (Registry.ConnectFromConfig) against the first tool call and against
 // `manage_mcps unregister`, for one MCP. Startup starts a few MCPs at a time, so a call or an unregister
 // can come between Start and the MCP's turn.
