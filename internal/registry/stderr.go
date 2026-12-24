@@ -134,6 +134,7 @@ func isSecretName(name string) bool {
 		return len(words) > 1 // PWD itself is the working directory
 	}
 	return slices.ContainsFunc(words, func(word string) bool {
+		word = strings.TrimRight(word, "0123456789") // API_KEY2
 		switch word {
 		case "PASS", "PASSPHRASE", "PIN", "PAT", "AUTH", "AUTHORIZATION", "COOKIE", "CREDENTIAL", "CREDENTIALS":
 			return true

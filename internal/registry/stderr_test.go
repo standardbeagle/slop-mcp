@@ -121,7 +121,7 @@ func TestStderrTail_MasksConfiguredValues(t *testing.T) {
 func TestStderrTail_MasksSecretsWhereverTheyWereGiven(t *testing.T) {
 	const secret = "sk-0123"
 	for _, text := range []string{
-		"API_KEY=" + secret, "OPENAI_APIKEY=" + secret, "accessToken=" + secret, "DB_PWD=" + secret,
+		"API_KEY=" + secret, "OPENAI_APIKEY=" + secret, "accessToken=" + secret, "DB_PWD=" + secret, "API_KEY2=" + secret,
 		"DATABASE_URL=postgres://app:" + secret + "@db.example/app",
 		"X_HEADERS=Authorization: Bearer " + secret,
 		"--token=" + secret,
