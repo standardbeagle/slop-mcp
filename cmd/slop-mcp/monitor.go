@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -47,7 +46,7 @@ func cmdMonitor(args []string) {
 	}
 
 	// Always watch for incoming messages from 'slop-mcp message'
-	go watchMessages(ctx)
+	go watchMessages(ctx, newMessageReader(monitorMessagesPath()))
 
 	// If no script, just watch for messages until killed
 	if opts.scriptFile == "" && opts.inlineScript == "" {
@@ -178,51 +177,19 @@ func parseMonitorArgs(args []string) (monitorOptions, error) {
 	return opts, nil
 }
 
-// watchMessages polls the monitor messages file for new lines from 'slop-mcp message'.
-// Each new line is printed to stdout (becoming a Monitor event).
-func watchMessages(ctx context.Context) {
-	path := monitorMessagesPath()
-
-	// Truncate any stale messages from previous runs
-	_ = os.Truncate(path, 0)
-
-	var offset int64
+// watchMessages prints each new line from 'slop-mcp message' to stdout, where
+// it becomes a Monitor event.
+func watchMessages(ctx context.Context, messages *messageReader) {
+	defer messages.close()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(250 * time.Millisecond):
 		}
-
-		f, err := os.Open(path)
-		if err != nil {
-			continue
+		for _, line := range messages.poll() {
+			fmt.Println(line)
 		}
-		// Detect external truncation after opening (no Stat-before-open race).
-		if info, serr := f.Stat(); serr == nil && info.Size() < offset {
-			offset = 0
-		}
-		if offset > 0 {
-			if _, err := f.Seek(offset, 0); err != nil {
-				f.Close()
-				continue
-			}
-		}
-		// Consume only complete (newline-terminated) lines, advancing offset by
-		// the exact bytes read. A trailing partial line (writer mid-append) is
-		// left unconsumed so it is not emitted truncated or re-emitted next poll.
-		reader := bufio.NewReader(f)
-		for {
-			line, rerr := reader.ReadString('\n')
-			if rerr != nil {
-				break
-			}
-			offset += int64(len(line))
-			if trimmed := strings.TrimRight(line, "\r\n"); trimmed != "" {
-				fmt.Println(trimmed)
-			}
-		}
-		f.Close()
 	}
 }
 
