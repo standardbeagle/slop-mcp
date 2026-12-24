@@ -509,7 +509,9 @@ func updateConfigFile(path string, change func(*Config) error) error {
 
 // lockConfigFile takes the lock for a config file. Where the user has no
 // slop-mcp directory to write to (no HOME, or a read-only one), the lock is
-// beside the config, which must be writable anyway.
+// beside the config, which must be writable anyway. Processes with different
+// user directories take different locks and can still drop each other's change;
+// refusing the write would be worse.
 func lockConfigFile(path string) (filelock.Unlocker, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
