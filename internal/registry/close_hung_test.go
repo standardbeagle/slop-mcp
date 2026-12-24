@@ -115,6 +115,8 @@ func TestConnectionLost_OtherCallsGoOn(t *testing.T) {
 	got := receive(t, failed, "a failed call waits for another call on the connection")
 	assert.ErrorContains(t, got.err, "connection lost calling tool 'broken'")
 	assert.Equal(t, StateError, r.GetState("srv"))
+	r.backoff = func(int) time.Duration { return 0 }
+	require.Error(t, r.ReconnectWithBackoff(context.Background(), "srv", 1), "reconnected to nothing")
 
 	answer()
 	got = receive(t, other, "the other call got no answer")

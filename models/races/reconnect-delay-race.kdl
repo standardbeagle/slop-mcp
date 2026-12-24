@@ -1,0 +1,67 @@
+// A server that is back while the background reconnect still waits for its next attempt, and a call to it.
+//
+// The protection: the loop holds the connect lock for its attempts only, and a call connects an MCP that
+// is reconnecting as it does one in error. unprotected/ holds the same model without it.
+//
+// Not modelled: an attempt that fails. A call that comes within 30 s after one hears its error instead of
+// trying again (ErrorRetryInterval), even if the server is back by then.
+//
+//   statewalk check models/races/reconnect-delay-race.kdl               no violation
+//   statewalk check models/races/unprotected/reconnect-delay-race.kdl   breaks the invariant
+//
+// The forced order is internal/registry/reconnect_calls_test.go.
+model "reconnect-delay-race"
+fixture "one-lost-mcp"
+
+actor "slop" role="slop"
+
+machine "Mcp" {
+    state "Reconnecting" initial=#true observe="the background loop waits for its next attempt"
+    state "Connected" terminal=#true observe="a session is live"
+    instance "m"
+}
+
+machine "Server" {
+    state "Down" initial=#true observe="does not answer"
+    state "Up" terminal=#true observe="would answer"
+    instance "s"
+
+    action "back" environment=#true description="the server has restarted" {
+        move from="Down" to="Up"
+        roles "slop"
+    }
+}
+
+machine "Loop" {
+    state "Delay" initial=#true observe="waits, for up to a minute"
+    state "Done" terminal=#true observe="has ended"
+    instance "l"
+
+    action "attempt" environment=#true description="connects an MCP that still needs it" {
+        move from="Delay" to="Done"
+        roles "slop"
+        requires "s is Up and m is Reconnecting" bound=#true
+        effect instance="m" from="Reconnecting" to="Connected"
+    }
+    action "leave" environment=#true description="finds that a call has connected it" {
+        move from="Delay" to="Done"
+        roles "slop"
+        requires "m is Connected" bound=#true
+    }
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="has not been made"
+    state "Served" terminal=#true observe="went through"
+    state "Refused" terminal=#true observe="refused although the server is back"
+    instance "c"
+
+    action "call" environment=#true description="connects if needed" {
+        move from="Idle" to="Served"
+        roles "slop"
+        requires "s is Up and m in (Reconnecting, Connected)" bound=#true
+        effect instance="m" from="Reconnecting" to="Connected"
+    }
+}
+
+invariant "no-call-refused-while-the-server-is-up" "count(Call, Refused) == 0"
