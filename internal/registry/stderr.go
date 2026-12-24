@@ -1,8 +1,10 @@
 package registry
 
 import (
+	"context"
 	"fmt"
-	"sort"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,36 +24,86 @@ const (
 // open for good.
 const stderrWaitDelay = 2 * time.Second
 
+// stderrWait bounds how long a failed call waits for the last of a crashed
+// server's stderr.
+const stderrWait = 5 * time.Second
+
 // stderrTail is an io.Writer that keeps the end of what a server process wrote
 // to stderr. A nil *stderrTail is one that never received anything.
 type stderrTail struct {
 	mu      sync.Mutex
 	buf     []byte
+	cut     bool     // the start of the output is no longer in buf
 	secrets []string // values never shown, longest first
 }
 
-// newStderrTail returns a tail that masks the values of the server's configured
-// environment, where its API keys are.
-func newStderrTail(env map[string]string) *stderrTail {
+// newStderrTail returns a tail that masks the secrets the server was given: the
+// values of its configured environment, and what looks like a secret in the
+// environment it inherits ("NAME=value") and in its arguments.
+func newStderrTail(env map[string]string, inherited, args []string) *stderrTail {
 	t := &stderrTail{}
 	for name, value := range env {
-		if len(value) >= minSecretLen(name) {
-			t.secrets = append(t.secrets, value)
+		t.hide(value, minSecretLen(name))
+	}
+	for _, entry := range inherited {
+		if name, value, _ := strings.Cut(entry, "="); isSecretName(name) {
+			t.hide(value, minSecretLen(name))
+		}
+		t.hideWithin(entry)
+	}
+	for i, arg := range args {
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "=") && isSecretName(args[i-1]) {
+			t.hide(arg, minSecretLen(args[i-1])) // --api-key VALUE
+		}
+		t.hideWithin(arg)
+	}
+	slices.SortFunc(t.secrets, func(a, b string) int { return len(b) - len(a) })
+	return t
+}
+
+// hide masks a value of at least minLen bytes, and the credential in one like
+// "Bearer abc", which a server may print without the scheme.
+func (t *stderrTail) hide(value string, minLen int) {
+	if len(value) < minLen {
+		return
+	}
+	t.secrets = append(t.secrets, value)
+	if scheme, credential, ok := strings.Cut(value, " "); ok &&
+		(strings.EqualFold(scheme, "bearer") || strings.EqualFold(scheme, "basic")) {
+		t.hide(strings.TrimSpace(credential), minLen)
+	}
+}
+
+var (
+	// assignedValue finds name=value and "Name: value", also inside a script.
+	assignedValue = regexp.MustCompile(`([\w-]+)\s*[=:]\s*(?i:(?:bearer|basic)\s+)?["']?([^\s"']+)`)
+	urlPassword   = regexp.MustCompile(`://[^\s/:@]*:([^\s/@]+)@`)
+)
+
+// hideWithin masks the secrets in a longer text, such as an argument.
+func (t *stderrTail) hideWithin(text string) {
+	for _, m := range assignedValue.FindAllStringSubmatch(text, -1) {
+		if isSecretName(m[1]) {
+			t.hide(m[2], minSecretLen(m[1]))
 		}
 	}
-	sort.Slice(t.secrets, func(i, j int) bool { return len(t.secrets[i]) > len(t.secrets[j]) })
-	return t
+	for _, m := range urlPassword.FindAllStringSubmatch(text, -1) {
+		t.hide(m[1], minSecretLen("PASS"))
+	}
+}
+
+func isSecretName(name string) bool {
+	name = strings.ToUpper(name)
+	return slices.ContainsFunc([]string{"KEY", "TOKEN", "SECRET", "PASS", "PIN", "CREDENTIAL", "AUTH"},
+		func(word string) bool { return strings.Contains(name, word) })
 }
 
 // minSecretLen is the shortest value of an environment variable worth hiding.
 // "1", "true" and "debug" are not secrets, and masking them would garble the
 // output; a variable named like a secret gets less benefit of the doubt.
 func minSecretLen(name string) int {
-	name = strings.ToUpper(name)
-	for _, word := range []string{"KEY", "TOKEN", "SECRET", "PASS", "PIN", "CREDENTIAL"} {
-		if strings.Contains(name, word) {
-			return 4
-		}
+	if isSecretName(name) {
+		return 4
 	}
 	return 6
 }
@@ -62,6 +114,7 @@ func (t *stderrTail) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
 	if over := len(t.buf) - stderrKept; over > 0 {
 		t.buf = append(t.buf[:0], t.buf[over:]...)
+		t.cut = true
 	}
 	return len(p), nil
 }
@@ -73,9 +126,12 @@ func (t *stderrTail) text() string {
 		return ""
 	}
 	t.mu.Lock()
-	out := string(t.buf)
+	out, cut := string(t.buf), t.cut
 	t.mu.Unlock()
 
+	if cut {
+		out = t.dropCutSecret(out)
+	}
 	for _, secret := range t.secrets {
 		out = strings.ReplaceAll(out, secret, "***")
 	}
@@ -89,6 +145,40 @@ func (t *stderrTail) text() string {
 		out = "...\n" + out
 	}
 	return strings.ToValidUTF8(out, "")
+}
+
+// dropCutSecret removes the end of a secret whose start was dropped from the
+// buffer: it no longer matches as a whole.
+func (t *stderrTail) dropCutSecret(out string) string {
+	longest := 0
+	for _, secret := range t.secrets {
+		for from := 1; len(secret)-from > longest; from++ {
+			if strings.HasPrefix(out, secret[from:]) {
+				longest = len(secret) - from
+			}
+		}
+	}
+	return out[longest:]
+}
+
+// awaitStderr waits for the rest of what a server that died printed: another
+// call may be the one closing the session, and closing it again waits for the
+// process to be gone. It gives up with ctx or after stderrWait, as closing also
+// waits for calls that a server which is not dead after all is still answering.
+func (c *mcpConnection) awaitStderr(ctx context.Context) {
+	if c.stderr == nil {
+		return
+	}
+	closed := make(chan struct{})
+	go func() {
+		_ = c.session.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-ctx.Done():
+	case <-time.After(stderrWait):
+	}
 }
 
 // explain adds what the server printed before it failed to err, which on its

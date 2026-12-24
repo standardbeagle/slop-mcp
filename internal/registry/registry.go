@@ -750,7 +750,7 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 				cmd.Env = append(cmd.Env, k+"="+v)
 			}
 		}
-		stderr = newStderrTail(cfg.Env)
+		stderr = newStderrTail(cfg.Env, os.Environ(), cfg.Args)
 		cmd.Stderr = stderr
 		cmd.WaitDelay = stderrWaitDelay
 		transport = &mcp.CommandTransport{
@@ -1671,9 +1671,7 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 		// otherwise be misread as tool-not-found.
 		if isConnectionError(err) {
 			r.markConnectionFailed(mcpName, err)
-			// Another call may be the one tearing the session down; closing it
-			// again waits for the process, and so for the rest of its stderr.
-			_ = conn.session.Close()
+			conn.awaitStderr(ctx)
 			return nil, conn.stderr.explain(fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err))
 		}
 		// Check for tool not found errors
