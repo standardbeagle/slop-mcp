@@ -114,6 +114,36 @@ func TestReconnectWithBackoff_LeavesALiveSessionAlone(t *testing.T) {
 	assert.Equal(t, StateConnected, r.GetState("m"))
 }
 
+// indexWatch is an OverrideProvider that records the state an MCP is in when its
+// tool first gets into the index.
+type indexWatch struct {
+	r     *Registry
+	tool  string
+	state MCPState
+}
+
+func (w *indexWatch) OverrideFor(mcpName, toolName string) (string, map[string]string, string, bool) {
+	if toolName == w.tool && w.state == "" {
+		w.state = w.r.GetState(mcpName)
+	}
+	return "", nil, "", false
+}
+
+func (*indexWatch) CustomTools() []CustomToolDecl { return nil }
+
+// A call that finds an MCP connected is checked against the index, so the tools
+// of the new session have to be in it by then.
+func TestConnect_IndexesToolsBeforeTheSessionIsSeen(t *testing.T) {
+	r, _ := newTestRegistryWithCache(t)
+	defer r.Close()
+	watch := &indexWatch{r: r, tool: "new_tool"}
+	r.SetOverrideProvider(watch)
+
+	require.NoError(t, r.Connect(context.Background(), fakeMCP(t, "m", "serve", "")))
+	assert.Equal(t, StateConnecting, watch.state)
+	assert.Equal(t, []string{"new_tool"}, toolNames(r, "m"))
+}
+
 // A server that reconnected without giving its tool list leaves the old one in
 // place. No call may be refused on it, or none would ever get through.
 func TestPreflight_IgnoresASchemaTheSessionDidNotConfirm(t *testing.T) {

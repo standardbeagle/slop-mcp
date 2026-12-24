@@ -844,6 +844,15 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	tools, indexErr := fetchTools(indexCtx, cfg.Name, session)
 	if indexErr != nil {
 		r.logger.Warn("failed to index tools", "mcp_name", cfg.Name, "error", indexErr)
+	} else {
+		// Index them before the session can be seen: a call that finds it
+		// connected is checked against this index, and refused on an older one.
+		r.mu.Lock()
+		if !r.closed {
+			r.tools[cfg.Name] = tools
+		}
+		r.mu.Unlock()
+		r.rebuildIndex()
 	}
 
 	// Install connection, state, and tools atomically (short critical
@@ -874,9 +883,6 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 		state:        StateConnected,
 		toolsIndexed: indexErr == nil,
 	}
-	if indexErr == nil {
-		r.tools[cfg.Name] = tools
-	}
 	r.mu.Unlock()
 
 	if old != nil {
@@ -884,8 +890,6 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 			r.logger.Debug("error closing replaced MCP session", "mcp_name", cfg.Name, "error", cerr)
 		}
 	}
-
-	r.rebuildIndex()
 
 	toolCount := r.loadIndex().CountForMCP(cfg.Name)
 	r.logger.Info("connected to MCP", "mcp_name", cfg.Name, "type", cfg.Type, "tool_count", toolCount)
