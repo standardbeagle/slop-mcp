@@ -106,7 +106,7 @@ func TestMarkConnectionFailed_IgnoresAReplacedConnection(t *testing.T) {
 	cfg := config.MCPConfig{Name: "m", Type: "stdio", Command: "x"}
 	installFakeConnection(r, cfg, true)
 
-	r.markConnectionFailed("m", &mcpConnection{config: cfg}, assert.AnError)
+	r.markConnectionFailed(context.Background(), "m", &mcpConnection{config: cfg}, assert.AnError)
 
 	assert.Equal(t, StateConnected, r.GetState("m"))
 	assert.Len(t, r.GetConfigs(), 1)

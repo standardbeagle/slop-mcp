@@ -236,6 +236,7 @@ type mcpConnection struct {
 	config    config.MCPConfig
 	stderr    *stderrTail   // nil unless the server is a subprocess
 	ended     chan struct{} // closed once the session is over, whoever ended it
+	calls     callSet
 }
 
 // errSessionEnded is the error of an MCP whose session ended between calls.
@@ -269,19 +270,23 @@ type Registry struct {
 	logger            logging.Logger
 	mu                sync.RWMutex
 	rebuildMu         sync.Mutex
-	healthCheckCancel context.CancelFunc       // cancels background health check goroutine
-	cache             *cache.Store             // disk cache for tool metadata
-	connectMu         map[string]chan struct{} // per-MCP semaphore serializing lifecycle ops
-	staleCache        map[string]bool          // cached tool lists from a since-replaced binary; refreshed by ConnectFromConfig
-	closed            bool                     // set by Close; blocks late connection installs
-	reconnecting      map[string]bool          // MCPs with an in-flight auto-reconnect goroutine
-	metadataTimeout   time.Duration            // defaultMetadataTimeout, shorter in tests
+	healthCheckCancel context.CancelFunc        // cancels background health check goroutine
+	cache             *cache.Store              // disk cache for tool metadata
+	connectMu         map[string]chan struct{}  // per-MCP semaphore serializing lifecycle ops
+	staleCache        map[string]bool           // cached tool lists from a since-replaced binary; refreshed by ConnectFromConfig
+	closed            bool                      // set by Close; blocks late connection installs
+	reconnecting      map[string]bool           // MCPs with an in-flight auto-reconnect goroutine
+	metadataTimeout   time.Duration             // defaultMetadataTimeout, shorter in tests
+	closeWait         time.Duration             // defaultCloseWait, shorter in tests
+	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
 }
 
 // newRegistry initialises a Registry and seeds the atomic index pointer.
 func newRegistry(r *Registry) *Registry {
 	r.indexPtr.Store(buildIndex(nil, nil))
 	r.metadataTimeout = defaultMetadataTimeout
+	r.closeWait = defaultCloseWait
+	r.failed = make(map[*mcpConnection]string)
 	return r
 }
 
@@ -926,7 +931,7 @@ func (r *Registry) connectLocked(ctx context.Context, cfg config.MCPConfig) erro
 	r.mu.Unlock()
 
 	if old != nil {
-		if cerr := old.session.Close(); cerr != nil {
+		if cerr := old.close(r.closeWait); cerr != nil {
 			r.logger.Debug("error closing replaced MCP session", "mcp_name", cfg.Name, "error", cerr)
 		}
 	}
@@ -947,19 +952,27 @@ func (r *Registry) Disconnect(ctx context.Context, name string) error {
 	}
 	defer release()
 
-	return r.disconnectLocked(name)
+	return r.disconnectLocked(name, true)
 }
 
 // disconnectLocked disconnects an MCP server. Callers must either hold the
 // per-MCP connect mutex or be the public Disconnect wrapper above.
-func (r *Registry) disconnectLocked(name string) error {
+// asked: someone wants it gone, so calls on connections that failed before end
+// as well.
+func (r *Registry) disconnectLocked(name string, asked bool) error {
 	r.mu.Lock()
 
+	var closing []*mcpConnection
+	if asked {
+		closing = r.failedConnections(name)
+	}
 	conn, ok := r.connections[name]
 	if !ok {
 		r.mu.Unlock()
+		r.closeAll(name, closing)
 		return fmt.Errorf("MCP not found: %s", name)
 	}
+	closing = append(closing, conn)
 
 	// Update state to disconnected (preserve config for potential reconnect,
 	// and the attempt counter so reconnect loops keep an accurate count)
@@ -978,10 +991,7 @@ func (r *Registry) disconnectLocked(name string) error {
 
 	// Close the session outside the registry lock. Subprocess teardown can
 	// block, and holding the write lock here stalls unrelated registry calls.
-	if err := conn.session.Close(); err != nil {
-		// Debug level: expected during shutdown, errors stored in state for status queries
-		r.logger.Debug("error closing MCP session", "mcp_name", name, "error", err)
-	}
+	r.closeAll(name, closing)
 
 	r.rebuildIndex()
 
@@ -1005,17 +1015,16 @@ func (r *Registry) Unregister(ctx context.Context, name string) error {
 		r.mu.Unlock()
 		return fmt.Errorf("MCP not found: %s", name)
 	}
-	conn := r.connections[name]
+	closing := r.failedConnections(name)
+	if conn := r.connections[name]; conn != nil {
+		closing = append(closing, conn)
+	}
 	delete(r.connections, name)
 	delete(r.tools, name)
 	delete(r.states, name)
 	r.mu.Unlock()
 
-	if conn != nil {
-		if err := conn.session.Close(); err != nil {
-			r.logger.Debug("error closing MCP session", "mcp_name", name, "error", err)
-		}
-	}
+	r.closeAll(name, closing)
 	r.rebuildIndex()
 
 	// The per-MCP connectMu entry is intentionally retained: deleting a channel
@@ -1034,7 +1043,7 @@ func (r *Registry) Reconnect(ctx context.Context, name string) error {
 		return err
 	}
 	defer release()
-	if err := r.reconnectLocked(ctx, name); err != nil {
+	if err := r.reconnectLocked(ctx, name, true); err != nil {
 		return err
 	}
 	// Persist the freshly fetched tool list. Reconnect is the OAuth path
@@ -1046,7 +1055,7 @@ func (r *Registry) Reconnect(ctx context.Context, name string) error {
 
 // reconnectLocked disconnects and reconnects an MCP. Callers must hold the
 // per-MCP connect mutex.
-func (r *Registry) reconnectLocked(ctx context.Context, name string) error {
+func (r *Registry) reconnectLocked(ctx context.Context, name string, asked bool) error {
 	// Get the config from state (under read lock first)
 	r.mu.RLock()
 	state, exists := r.states[name]
@@ -1061,7 +1070,7 @@ func (r *Registry) reconnectLocked(ctx context.Context, name string) error {
 
 	// Disconnect if currently connected (ignore errors - might not be connected).
 	// reconnectLocked already holds the per-MCP semaphore.
-	_ = r.disconnectLocked(name)
+	_ = r.disconnectLocked(name, asked)
 
 	// Reconnect with the stored config (will pick up new auth token)
 	return r.connectLocked(ctx, cfg)
@@ -1145,7 +1154,7 @@ func (r *Registry) ReconnectWithBackoff(ctx context.Context, name string, maxRet
 		}
 
 		// Attempt reconnection (we already hold the per-MCP connect mutex)
-		err := r.reconnectLocked(ctx, name)
+		err := r.reconnectLocked(ctx, name, false)
 		if err == nil {
 			// Success - reset reconnection attempts
 			r.mu.Lock()
@@ -1288,7 +1297,7 @@ func (r *Registry) healthCheckOne(ctx context.Context, name string) HealthCheckR
 		// A failed ping means the session is unusable: demote to StateError and
 		// drop it so the background loop (or the next lazy call) reconnects,
 		// instead of leaving a dead session parked in StateConnected forever.
-		r.markConnectionFailed(name, conn, fmt.Errorf("health check ping failed: %w", err))
+		r.markConnectionFailed(ctx, name, conn, fmt.Errorf("health check ping failed: %w", err))
 		// Debug level: health status stored in state for status queries
 		r.logger.Debug("health check failed", "mcp_name", name, "error", err, "response_time", elapsed)
 	} else {
@@ -1795,12 +1804,17 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 	if err != nil {
 		return nil, err
 	}
-	result, err := conn.session.CallTool(ctx, &mcp.CallToolParams{
+	callCtx, done := conn.calls.begin(ctx)
+	defer done()
+	result, err := conn.session.CallTool(callCtx, &mcp.CallToolParams{
 		Name:      toolName,
 		Arguments: args,
 	})
 	if err == nil {
 		return result, nil
+	}
+	if ctx.Err() == nil && errors.Is(context.Cause(callCtx), errDisconnected) {
+		return nil, fmt.Errorf("MCP %s: %w before tool '%s' answered", mcpName, errDisconnected, toolName)
 	}
 	// Transport death (crashed subprocess, dropped socket, expired session): drop
 	// the dead session so the next call reconnects instead of hitting the same
@@ -1808,8 +1822,9 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 	// "unknown"/"not found" message that would otherwise be misread as
 	// tool-not-found.
 	if isConnectionError(err) {
-		r.markConnectionFailed(mcpName, conn, err)
-		conn.awaitStderr(ctx)
+		if !r.markConnectionFailed(ctx, mcpName, conn, err) {
+			conn.closeFailed(ctx) // another call noticed first; its stderr is wanted here too
+		}
 		return nil, conn.stderr.explain(fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err))
 	}
 	return nil, r.callError(mcpName, toolName, err)
@@ -1858,7 +1873,7 @@ func (r *Registry) HasLiveSession(name string) bool {
 		return false
 	}
 	if conn.hasEnded() {
-		r.markConnectionFailed(name, conn, errSessionEnded)
+		r.markConnectionFailed(context.Background(), name, conn, errSessionEnded)
 		return false
 	}
 	return true
@@ -1926,12 +1941,15 @@ func isConnectionError(err error) bool {
 //
 // It is a no-op unless conn is the current connection: a call that fails late
 // must not take down the session that has replaced its own.
-func (r *Registry) markConnectionFailed(name string, conn *mcpConnection, cause error) {
+//
+// It waits for the server's last words, not for the session to close, and
+// reports whether it was conn that it demoted.
+func (r *Registry) markConnectionFailed(ctx context.Context, name string, conn *mcpConnection, cause error) bool {
 	r.mu.Lock()
 	st, hasState := r.states[name]
 	if !hasState || st.state != StateConnected || r.connections[name] != conn {
 		r.mu.Unlock()
-		return
+		return false
 	}
 	failed := &mcpState{
 		config: st.config,
@@ -1940,17 +1958,22 @@ func (r *Registry) markConnectionFailed(name string, conn *mcpConnection, cause 
 	}
 	r.states[name] = failed
 	delete(r.connections, name)
+	r.failed[conn] = name
 	r.mu.Unlock()
 
-	if cerr := conn.session.Close(); cerr != nil {
-		r.logger.Debug("closing dead MCP session", "mcp_name", name, "error", cerr)
-	}
-	// Closing waited for the process, so its stderr is complete now.
+	go func() {
+		_ = conn.session.Close()
+		r.mu.Lock()
+		delete(r.failed, conn)
+		r.mu.Unlock()
+	}()
+	conn.closeFailed(ctx)
 	cause = conn.stderr.explain(cause)
 	r.mu.Lock()
 	failed.err = cause
 	r.mu.Unlock()
 	r.logger.Warn("MCP connection lost, marked for reconnect", "mcp_name", name, "error", cause)
+	return true
 }
 
 // isParameterError checks if an error message indicates invalid parameters.
@@ -2074,39 +2097,45 @@ func (r *Registry) closeWithin(limit time.Duration) error {
 	// Mark closed so any connect that is dialing outside the lock right now will
 	// refuse to install its session when it reaches the install critical section.
 	r.closed = true
-	connections := r.connections
-	r.connections = make(map[string]*mcpConnection)
+	closing := maps.Clone(r.failed)
 	// Reflect teardown in state so post-Close Status/List do not report a
 	// healthy, connected registry.
-	for name := range connections {
+	for name, conn := range r.connections {
+		closing[conn] = name
 		if st, ok := r.states[name]; ok {
 			st.state = StateDisconnected
 		}
 	}
+	r.connections = make(map[string]*mcpConnection)
 	r.mu.Unlock()
 
 	type result struct {
-		name string
+		conn *mcpConnection
 		err  error
 	}
-	results := make(chan result, len(connections)) // room for the late ones
-	for name, conn := range connections {
-		go func() { results <- result{name, conn.session.Close()} }()
+	results := make(chan result, len(closing)) // room for the late ones
+	for conn := range closing {
+		conn.calls.stop()
+		go func() { results <- result{conn, conn.session.Close()} }()
 	}
 
 	var errs []error
 	timeout := time.After(limit)
-	for len(connections) > 0 {
+	for len(closing) > 0 {
 		select {
 		case res := <-results:
-			delete(connections, res.name)
+			name := closing[res.conn]
+			delete(closing, res.conn)
 			if res.err != nil {
 				// Debug level: subprocess exit codes during shutdown are expected
-				r.logger.Debug("error closing MCP", "mcp_name", res.name, "error", res.err)
-				errs = append(errs, fmt.Errorf("close MCP %s: %w", res.name, res.err))
+				r.logger.Debug("error closing MCP", "mcp_name", name, "error", res.err)
+				errs = append(errs, fmt.Errorf("close MCP %s: %w", name, res.err))
 			}
 		case <-timeout:
-			names := slices.Sorted(maps.Keys(connections))
+			for conn := range closing {
+				conn.kill() // or it outlives us
+			}
+			names := slices.Sorted(maps.Values(closing))
 			return errors.Join(append(errs, fmt.Errorf("still closing after %s: %s", limit, strings.Join(names, ", ")))...)
 		}
 	}

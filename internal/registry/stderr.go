@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -207,26 +206,6 @@ func (t *stderrTail) dropCutSecret(out string) string {
 		}
 	}
 	return out[longest:]
-}
-
-// awaitStderr waits for the rest of what a server that died printed: another
-// call may be the one closing the session, and closing it again waits for the
-// process to be gone. It gives up with ctx or after stderrWait, as closing also
-// waits for calls that a server which is not dead after all is still answering.
-func (c *mcpConnection) awaitStderr(ctx context.Context) {
-	if c.stderr == nil {
-		return
-	}
-	closed := make(chan struct{})
-	go func() {
-		_ = c.session.Close()
-		close(closed)
-	}()
-	select {
-	case <-closed:
-	case <-ctx.Done():
-	case <-time.After(stderrWait):
-	}
 }
 
 // explain adds what the server printed before it failed to err, which on its
