@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/standardbeagle/slop-mcp/internal/auth"
 	"github.com/standardbeagle/slop-mcp/internal/cache"
@@ -272,11 +273,13 @@ type Registry struct {
 	staleCache        map[string]bool          // cached tool lists from a since-replaced binary; refreshed by ConnectFromConfig
 	closed            bool                     // set by Close; blocks late connection installs
 	reconnecting      map[string]bool          // MCPs with an in-flight auto-reconnect goroutine
+	metadataTimeout   time.Duration            // defaultMetadataTimeout, shorter in tests
 }
 
 // newRegistry initialises a Registry and seeds the atomic index pointer.
 func newRegistry(r *Registry) *Registry {
 	r.indexPtr.Store(buildIndex(nil, nil))
+	r.metadataTimeout = defaultMetadataTimeout
 	return r
 }
 
@@ -1473,127 +1476,207 @@ func (r *Registry) SearchTools(query, mcpName string) []ToolInfo {
 	return r.loadIndex().Search(query, mcpName)
 }
 
-// GetMetadata returns full metadata for all connected MCPs.
-// The registry lock is only held to snapshot states and sessions; the
-// per-MCP list round-trips (network I/O) run after release so a slow MCP
-// cannot stall registry writers.
-func (r *Registry) GetMetadata(ctx context.Context) []MCPMetadata {
-	type metaSnapshot struct {
-		meta    MCPMetadata
-		session *mcp.ClientSession
+// defaultMetadataTimeout bounds how long one server may take to answer the list
+// requests behind GetMetadata.
+const defaultMetadataTimeout = 10 * time.Second
+
+// GetMetadata returns full metadata for the named MCPs, or for all of them when
+// no name is given. Only those servers are asked, all at once and each within
+// metadataTimeout, so a server that hangs costs that much and no more. One that
+// does not answer is reported with its last known tools and the error.
+// The registry lock is only held to snapshot states and sessions.
+func (r *Registry) GetMetadata(ctx context.Context, names ...string) []MCPMetadata {
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		wanted[name] = true
 	}
 
 	r.mu.RLock()
-	snaps := make([]metaSnapshot, 0, len(r.states))
+	result := make([]MCPMetadata, 0, len(r.states))
+	sessions := make(map[string]*mcp.ClientSession)
+	index := r.loadIndex()
 	for name, state := range r.states {
-		snap := metaSnapshot{meta: MCPMetadata{
+		if len(wanted) > 0 && !wanted[name] {
+			continue
+		}
+		metadata := MCPMetadata{
 			Name:   name,
 			Type:   state.config.Type,
 			State:  state.state,
 			Source: state.config.Source.String(),
-		}}
+		}
 
 		// Without a session the index has the tools: from the cache, or from the
 		// session that was lost.
 		if state.state == StateCached || state.state == StateError {
-			snap.meta.Tools = r.loadIndex().GetAllForMCP(name)
+			metadata.Tools = index.GetAllForMCP(name)
 		}
 
 		// Add error message if in error state
 		if state.state == StateError && state.err != nil {
-			snap.meta.Error = state.err.Error()
+			metadata.Error = state.err.Error()
 		}
 
-		if conn, ok := r.connections[name]; ok && state.state == StateConnected {
-			snap.session = conn.session
-		}
-
-		snaps = append(snaps, snap)
-	}
-	r.mu.RUnlock()
-
-	result := make([]MCPMetadata, 0, len(snaps))
-
-	for _, snap := range snaps {
-		metadata := snap.meta
-		name := metadata.Name
-
-		// If connected, fetch full metadata (no registry lock held; a session
-		// closed concurrently just makes the list calls error, which we skip)
-		if conn := snap.session; conn != nil {
-			// Fetch tools with full schema
-			if toolsResult, err := conn.ListTools(ctx, nil); err == nil {
-				metadata.Tools = make([]ToolInfo, 0, len(toolsResult.Tools))
-				for _, tool := range toolsResult.Tools {
-					var inputSchema map[string]any
-					if schema, ok := tool.InputSchema.(map[string]any); ok {
-						inputSchema = schema
-					}
-					metadata.Tools = append(metadata.Tools, ToolInfo{
-						Name:        tool.Name,
-						Description: tool.Description,
-						MCPName:     name,
-						InputSchema: inputSchema,
-					})
-				}
-			}
-
-			// Fetch prompts
-			if promptsResult, err := conn.ListPrompts(ctx, nil); err == nil {
-				metadata.Prompts = make([]PromptInfo, 0, len(promptsResult.Prompts))
-				for _, prompt := range promptsResult.Prompts {
-					promptInfo := PromptInfo{
-						Name:        prompt.Name,
-						Description: prompt.Description,
-					}
-					if prompt.Arguments != nil {
-						promptInfo.Arguments = make([]ArgumentInfo, 0, len(prompt.Arguments))
-						for _, arg := range prompt.Arguments {
-							promptInfo.Arguments = append(promptInfo.Arguments, ArgumentInfo{
-								Name:        arg.Name,
-								Description: arg.Description,
-								Required:    arg.Required,
-							})
-						}
-					}
-					metadata.Prompts = append(metadata.Prompts, promptInfo)
-				}
-			}
-
-			// Fetch resources
-			if resourcesResult, err := conn.ListResources(ctx, nil); err == nil {
-				metadata.Resources = make([]ResourceInfo, 0, len(resourcesResult.Resources))
-				for _, resource := range resourcesResult.Resources {
-					metadata.Resources = append(metadata.Resources, ResourceInfo{
-						URI:         resource.URI,
-						Name:        resource.Name,
-						Description: resource.Description,
-						MIMEType:    resource.MIMEType,
-					})
-				}
-			}
-
-			// Fetch resource templates
-			if templatesResult, err := conn.ListResourceTemplates(ctx, nil); err == nil {
-				metadata.ResourceTemplates = make([]ResourceTemplateInfo, 0, len(templatesResult.ResourceTemplates))
-				for _, template := range templatesResult.ResourceTemplates {
-					metadata.ResourceTemplates = append(metadata.ResourceTemplates, ResourceTemplateInfo{
-						URITemplate: template.URITemplate,
-						Name:        template.Name,
-						Description: template.Description,
-						MIMEType:    template.MIMEType,
-					})
-				}
-			}
+		if conn, ok := r.connections[name]; ok && state.state == StateConnected && conn.session != nil {
+			sessions[name] = conn.session
 		}
 
 		result = append(result, metadata)
 	}
+	r.mu.RUnlock()
 
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].Name < result[j].Name
 	})
+
+	var wg sync.WaitGroup
+	for i := range result {
+		session := sessions[result[i].Name]
+		if session == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(metadata *MCPMetadata) {
+			defer wg.Done()
+			*metadata = r.fetchMetadata(ctx, *metadata, session, index.GetAllForMCP(metadata.Name))
+		}(&result[i])
+	}
+	wg.Wait()
 	return result
+}
+
+// metadataFetch is the metadata of one server while its lists come in.
+type metadataFetch struct {
+	mu       sync.Mutex
+	metadata MCPMetadata
+}
+
+func (f *metadataFetch) update(change func(*MCPMetadata)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(&f.metadata)
+}
+
+// failed records the first list that could not be fetched.
+func (f *metadataFetch) failed(what string, err error) {
+	f.update(func(m *MCPMetadata) {
+		if m.Error == "" {
+			m.Error = fmt.Sprintf("listing %s failed: %v", what, err)
+		}
+	})
+}
+
+// fetchMetadata asks a connected server for everything it offers, within
+// metadataTimeout, and returns metadata with it filled in. What did not arrive in
+// time is reported as its error; known stands in for a tool list that did not.
+//
+// It returns when the time is up even if the SDK does not: the SDK first tells
+// the server that the request is cancelled, and cannot interrupt a write to a
+// process that has stopped reading.
+func (r *Registry) fetchMetadata(ctx context.Context, metadata MCPMetadata, session *mcp.ClientSession, known []ToolInfo) MCPMetadata {
+	ctx, cancel := context.WithTimeout(ctx, r.metadataTimeout)
+	defer cancel()
+
+	metadata.Tools = known
+	fetch := &metadataFetch{metadata: metadata}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fetch.run(ctx, metadata.Name, session)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil {
+		fetch.update(func(m *MCPMetadata) {
+			m.Error = fmt.Sprintf("the server did not answer in time, some of this may be missing or out of date: %v", err)
+		})
+	}
+
+	fetch.mu.Lock()
+	defer fetch.mu.Unlock()
+	return fetch.metadata
+}
+
+// run fetches the lists one after the other. No registry lock is held; a session
+// closed meanwhile just makes the requests fail. A server is only asked for what
+// it says it has: some never answer a method they do not know, and the time spent
+// waiting would be missing for the rest.
+func (f *metadataFetch) run(ctx context.Context, name string, session *mcp.ClientSession) {
+	var caps mcp.ServerCapabilities
+	if initResult := session.InitializeResult(); initResult != nil && initResult.Capabilities != nil {
+		caps = *initResult.Capabilities
+	}
+	if caps.Tools != nil {
+		if tools, err := fetchTools(ctx, name, session); err != nil {
+			f.failed("tools (showing the last known ones)", err)
+		} else {
+			f.update(func(m *MCPMetadata) { m.Tools = tools })
+		}
+	}
+	if caps.Prompts != nil {
+		if result, err := session.ListPrompts(ctx, nil); err != nil {
+			f.failed("prompts", err)
+		} else {
+			f.update(func(m *MCPMetadata) { m.Prompts = promptInfos(result.Prompts) })
+		}
+	}
+	if caps.Resources != nil {
+		if result, err := session.ListResources(ctx, nil); err != nil {
+			f.failed("resources", err)
+		} else {
+			f.update(func(m *MCPMetadata) { m.Resources = resourceInfos(result.Resources) })
+		}
+		// A server may have resources and not know the templates method.
+		if result, err := session.ListResourceTemplates(ctx, nil); err == nil {
+			f.update(func(m *MCPMetadata) { m.ResourceTemplates = templateInfos(result.ResourceTemplates) })
+		} else if rpcErr := (*jsonrpc.Error)(nil); !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeMethodNotFound {
+			f.failed("resource templates", err)
+		}
+	}
+}
+
+func promptInfos(prompts []*mcp.Prompt) []PromptInfo {
+	infos := make([]PromptInfo, 0, len(prompts))
+	for _, prompt := range prompts {
+		info := PromptInfo{Name: prompt.Name, Description: prompt.Description}
+		for _, arg := range prompt.Arguments {
+			info.Arguments = append(info.Arguments, ArgumentInfo{
+				Name:        arg.Name,
+				Description: arg.Description,
+				Required:    arg.Required,
+			})
+		}
+		infos = append(infos, info)
+	}
+	return infos
+}
+
+func resourceInfos(resources []*mcp.Resource) []ResourceInfo {
+	infos := make([]ResourceInfo, 0, len(resources))
+	for _, resource := range resources {
+		infos = append(infos, ResourceInfo{
+			URI:         resource.URI,
+			Name:        resource.Name,
+			Description: resource.Description,
+			MIMEType:    resource.MIMEType,
+		})
+	}
+	return infos
+}
+
+func templateInfos(templates []*mcp.ResourceTemplate) []ResourceTemplateInfo {
+	infos := make([]ResourceTemplateInfo, 0, len(templates))
+	for _, template := range templates {
+		infos = append(infos, ResourceTemplateInfo{
+			URITemplate: template.URITemplate,
+			Name:        template.Name,
+			Description: template.Description,
+			MIMEType:    template.MIMEType,
+		})
+	}
+	return infos
 }
 
 // ExecuteTool executes a tool on a specific MCP.
