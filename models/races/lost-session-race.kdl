@@ -1,0 +1,83 @@
+// A server that restarted with another tool list, and the calls that find its session gone. A call is
+// checked against the index of tools before it is sent, so whoever sees the new session has to see its
+// tools too.
+//
+// The protection: a connect puts the tools of the new session into the index before it installs the
+// session. unprotected/ holds the same model with the two the other way round. Not modelled: a server that
+// does not list its tools is installed with the old ones, and no call is checked against those
+// (TestPreflight_IgnoresASchemaTheSessionDidNotConfirm).
+//
+//   statewalk check models/races/lost-session-race.kdl               no violation
+//   statewalk check models/races/unprotected/lost-session-race.kdl   breaks the invariant
+//
+// internal/registry/lost_session_model_test.go drives the real registry through it, stopping it between
+// the steps: go test -run TestModel_LostSession ./internal/registry/ (needs statewalk).
+model "lost-session-race"
+fixture "server-with-a-changed-tool"
+
+actor "slop" role="slop"
+
+machine "Session" {
+    state "Old" initial=#true terminal=#true observe="connected to the server as it was"
+    state "Ended" terminal=#true observe="that server is gone"
+    state "Dialing" observe="a call is connecting to the restarted server"
+    state "New" terminal=#true observe="connected to the restarted server"
+    instance "m"
+
+    action "end" environment=#true description="the server exits" {
+        move from="Old" to="Ended"
+        roles "slop"
+    }
+    action "install" environment=#true description="the new session can be seen" {
+        move from="Dialing" to="New"
+        roles "slop"
+        requires "i is NewTools" bound=#true
+        effect instance="c1" from="Waiting" to="Served"
+        effect instance="c2" from="Waiting" to="Served"
+    }
+}
+
+machine "Index" {
+    state "OldTools" initial=#true terminal=#true observe="the tool needs a parameter it no longer has"
+    state "NewTools" terminal=#true observe="the tool as the restarted server has it"
+    instance "i"
+
+    action "refresh" environment=#true description="the tools of the restarted server get into the index" {
+        move from="OldTools" to="NewTools"
+        roles "slop"
+        requires "m is Dialing" bound=#true
+    }
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="has not been made"
+    state "Waiting" observe="waits for the connect"
+    state "Served" terminal=#true observe="the restarted server answered it"
+    state "Refused" terminal=#true observe="refused on the old tool list, without asking the server"
+    instance "c1"
+    instance "c2"
+
+    action "dial" environment=#true description="finds the session gone and connects" {
+        move from="Idle" to="Waiting"
+        roles "slop"
+        requires "m is Ended" bound=#true
+        effect instance="m" from="Ended" to="Dialing"
+    }
+    action "join" environment=#true description="finds another call connecting" {
+        move from="Idle" to="Waiting"
+        roles "slop"
+        requires "m is Dialing" bound=#true
+    }
+    action "call" environment=#true description="finds the new session and its tools" {
+        move from="Idle" to="Served"
+        roles "slop"
+        requires "m is New and i is NewTools" bound=#true
+    }
+    action "refused" environment=#true description="finds the new session and the old tools" {
+        move from="Idle" to="Refused"
+        roles "slop"
+        requires "m is New and i is OldTools" bound=#true
+    }
+}
+
+invariant "no-call-refused-on-old-tools" "count(Call, Refused) == 0"
