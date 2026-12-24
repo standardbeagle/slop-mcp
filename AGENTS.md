@@ -127,12 +127,12 @@ Unit tests 於 `internal/server/handlers_test.go` 用 `registry.AddToolsForTesti
 
 ```kdl
 mcp "filesystem" {
-    command "npx"
-    args "-y" "@anthropic/mcp-filesystem" "/path/to/dir"
+    command "npx" "-y" "@anthropic/mcp-filesystem"
+    args "/path/to/dir"
 }
 
 mcp "github" {
-    type "sse"
+    transport "sse"
     url "https://mcp.github.com/sse"
 }
 ```
