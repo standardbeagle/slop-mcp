@@ -20,7 +20,7 @@ SLOP MCP uses [KDL (KDL Document Language)](https://kdl.dev/) for configuration 
 
 ```kdl
 mcp "<name>" {
-    transport "<type>"
+    type "<type>"
     // ... transport-specific options
 }
 ```
@@ -33,7 +33,7 @@ For command-line MCPs:
 
 ```kdl
 mcp "my-mcp" {
-    transport "stdio"
+    type "stdio"
     command "<executable>"
     args "<arg1>" "<arg2>" ...
     env {
@@ -44,7 +44,7 @@ mcp "my-mcp" {
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `transport` | string | No | "stdio" (default) |
+| `type` | string | No | "stdio" (default) |
 | `command` | string | Yes | Executable command |
 | `args` | strings | No | Command arguments |
 | `env` | block | No | Environment variables (merged with system env), passed literally |
@@ -53,7 +53,7 @@ Example:
 
 ```kdl
 mcp "filesystem" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/filesystem-mcp" "./src" "./docs"
 }
@@ -74,7 +74,7 @@ For HTTP MCPs with streaming:
 
 ```kdl
 mcp "my-mcp" {
-    transport "streamable"
+    type "streamable"
     url "<endpoint>"
     headers {
         KEY "value"
@@ -84,7 +84,7 @@ mcp "my-mcp" {
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `transport` | string | Yes | "streamable" or "http" |
+| `type` | string | Yes | "streamable" or "http" |
 | `url` | string | Yes | HTTP endpoint URL |
 | `headers` | block | No | HTTP headers |
 
@@ -92,12 +92,12 @@ Example:
 
 ```kdl
 mcp "figma" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.figma.com/mcp"
 }
 
 mcp "custom-api" {
-    transport "http"
+    type "http"
     url "https://api.example.com/mcp"
     headers {
         X-API-Key "literal-value"
@@ -111,7 +111,7 @@ For SSE-based MCPs:
 
 ```kdl
 mcp "my-mcp" {
-    transport "sse"
+    type "sse"
     url "<endpoint>"
     headers {
         KEY "value"
@@ -121,7 +121,7 @@ mcp "my-mcp" {
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `transport` | string | Yes | "sse" |
+| `type` | string | Yes | "sse" |
 | `url` | string | Yes | SSE endpoint URL |
 | `headers` | block | No | HTTP headers |
 
@@ -181,7 +181,7 @@ KDL supports two comment styles:
  */
 
 mcp "example" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     // This MCP is for development only
     args "dev-mcp"
@@ -200,13 +200,13 @@ mcp "example" {
 // -----------------------------
 
 mcp "filesystem" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/filesystem-mcp" "./src" "./tests" "./docs"
 }
 
 mcp "git" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/git-mcp"
 }
@@ -216,7 +216,7 @@ mcp "git" {
 // -----------------------------
 
 mcp "math-mcp" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@andylbrummer/math-mcp"
 }
@@ -226,17 +226,17 @@ mcp "math-mcp" {
 // -----------------------------
 
 mcp "figma" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.figma.com/mcp"
 }
 
 mcp "linear" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.linear.app/mcp"
 }
 
 mcp "github" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.github.com/mcp"
 }
 
@@ -245,7 +245,7 @@ mcp "github" {
 // -----------------------------
 
 mcp "my-analyzer" {
-    transport "stdio"
+    type "stdio"
     command "python"
     args "-m" "analyzer.server"
     env {
@@ -255,7 +255,7 @@ mcp "my-analyzer" {
 }
 
 mcp "internal-api" {
-    transport "http"
+    type "http"
     url "https://internal.company.com/mcp"
     headers {
         Authorization "Bearer <token>"

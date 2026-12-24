@@ -105,7 +105,8 @@ Timeouts use Go duration format:
 ```kdl
 mcp "heavy-model" {
     type "stdio"
-    command "python" "-m" "heavy_model_server"
+    command "python"
+    args "-m" "heavy_model_server"
     timeout "2m"  // Model loading takes time
 }
 ```

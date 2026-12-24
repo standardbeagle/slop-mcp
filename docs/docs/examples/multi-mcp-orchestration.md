@@ -15,100 +15,100 @@ Here's a real-world configuration with 17 MCPs:
 
 // Development Tools
 mcp "filesystem" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/filesystem-mcp" "./src" "./docs" "./tests"
 }
 
 mcp "git" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/git-mcp"
 }
 
 mcp "github" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.github.com/mcp"
 }
 
 // Search & Code Intelligence
 mcp "lci" {
-    transport "stdio"
+    type "stdio"
     command "lci-mcp"
 }
 
 mcp "brave-search" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/mcp-brave-search"
 }
 
 // Design & Product
 mcp "figma" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.figma.com/mcp"
 }
 
 mcp "linear" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.linear.app/mcp"
 }
 
 // Project Management
 mcp "dart" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.dartai.com/mcp"
 }
 
 mcp "notion" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.notion.com/mcp"
 }
 
 // Communication
 mcp "slack" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.slack.com/mcp"
 }
 
 mcp "email" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/email-mcp"
 }
 
 // Cloud Infrastructure
 mcp "aws" {
-    transport "stdio"
+    type "stdio"
     command "python"
     args "-m" "aws_mcp"
 }
 
 mcp "docker" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/docker-mcp"
 }
 
 mcp "kubernetes" {
-    transport "stdio"
+    type "stdio"
     command "kubectl-mcp"
 }
 
 // Monitoring
 mcp "datadog" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.datadoghq.com/mcp"
 }
 
 mcp "pagerduty" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.pagerduty.com/mcp"
 }
 
 // Visualization
 mcp "banana" {
-    transport "stdio"
+    type "stdio"
     command "npx"
     args "@anthropic/mcp-banana"
 }

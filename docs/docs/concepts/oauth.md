@@ -119,12 +119,12 @@ OAuth MCPs must use HTTP transport (streamable or SSE):
 
 ```kdl
 mcp "figma" {
-    transport "streamable"
+    type "streamable"
     url "https://mcp.figma.com/mcp"
 }
 
 mcp "linear" {
-    transport "sse"
+    type "sse"
     url "https://mcp.linear.app/sse"
 }
 ```
