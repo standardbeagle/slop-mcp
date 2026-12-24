@@ -692,8 +692,11 @@ func isSlopMCP(name string, mcp config.MCPConfig) bool {
 	}
 	// The first argument that is neither an option nor the runner's subcommand is
 	// the package. Later ones are the server's.
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch {
+		case slices.Contains(runnerOptionsWithValue, arg):
+			i++ // its value is not the package: uvx --python 3.12 slop-mcp
 		case strings.HasPrefix(arg, "-"):
 		case slices.Contains([]string{"exec", "x", "dlx", "tool", "run"}, arg):
 		default:
@@ -705,6 +708,16 @@ func isSlopMCP(name string, mcp config.MCPConfig) bool {
 		}
 	}
 	return false
+}
+
+// runnerOptionsWithValue are the options of npx, uvx and similar runners that are
+// followed by a value. An option missing here hides the package behind its value.
+var runnerOptionsWithValue = []string{
+	"-p", "--package", "--cache", "--registry", "--prefix", "--userconfig", // npm, npx
+	"--python", "--from", "--with", "--with-editable", "--with-requirements", // uv, uvx
+	"--index", "--default-index", "--index-url", "--extra-index-url", "--cache-dir",
+	"--directory", "--project", "--env-file",
+	"--spec", "--pip-args", // pipx
 }
 
 // programName returns the name of the program a command path runs, on any system:
