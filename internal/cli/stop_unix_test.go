@@ -35,6 +35,23 @@ func within(t *testing.T, what string, done <-chan struct{}) {
 // while the child runs. The call must return and the child must be gone. The
 // child holds the fifo open, so end of file there is its death.
 func TestExecute_CancelEndsTheToolsChildren(t *testing.T) {
+	endsTheToolsChildren(t, func(ctx context.Context, tool *ToolConfig) {
+		_, _ = NewExecutor(t.TempDir()).Execute(ctx, tool, nil)
+	})
+}
+
+// The server stops while a tool runs. The call's own context stays alive.
+func TestRegistry_ShutdownEndsRunningTools(t *testing.T) {
+	endsTheToolsChildren(t, func(shutdown context.Context, tool *ToolConfig) {
+		r := NewRegistry()
+		r.StopWith(shutdown)
+		r.Register(tool)
+		_, _ = r.Execute(context.Background(), tool.Name, nil)
+	})
+}
+
+func endsTheToolsChildren(t *testing.T, run func(context.Context, *ToolConfig)) {
+	t.Helper()
 	path := fifo(t)
 	tool := &ToolConfig{Name: "t", Shell: true, Timeout: 600_000,
 		Command: "sh -c 'echo up >&9; exec sleep 600' 9>'" + path + "' & wait"}
@@ -44,7 +61,7 @@ func TestExecute_CancelEndsTheToolsChildren(t *testing.T) {
 	returned := make(chan struct{})
 	go func() {
 		defer close(returned)
-		_, _ = NewExecutor(t.TempDir()).Execute(ctx, tool, nil)
+		run(ctx, tool)
 	}()
 
 	f, err := os.Open(path) // opens when the child does
@@ -84,6 +101,9 @@ func TestExecute_BackgroundProcessDoesNotHoldTheCall(t *testing.T) {
 
 	if result == nil || result.Stdout != "started" || result.ExitCode != 0 || result.Error != "" {
 		t.Errorf("result = %+v, want a success with the tool's output", result)
+	}
+	if result != nil && result.Note == "" {
+		t.Error("the result does not say that later output is missing")
 	}
 	// The process is still there: a writer can open the fifo only while cat
 	// reads it. Closing it ends cat.

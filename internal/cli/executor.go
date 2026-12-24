@@ -109,15 +109,20 @@ func (e *Executor) Execute(ctx context.Context, tool *ToolConfig, params map[str
 	cmd.Stderr = &stderr
 
 	// Run command
+	leftRunning := false
 	err = cmd.Run()
 	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil // the tool succeeded and left a process running
+		err, leftRunning = nil, true
 	}
 
 	result := &ToolResult{
 		Stdout:   stdout.String(),
 		Stderr:   stderr.String(),
 		Duration: time.Since(startTime).Milliseconds(),
+	}
+
+	if leftRunning {
+		result.Note = fmt.Sprintf("the tool left a process running; its output after the first %s is not included", outputGrace)
 	}
 
 	// Get exit code

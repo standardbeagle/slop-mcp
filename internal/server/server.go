@@ -164,6 +164,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	// Load CLI tools from configured directories
+	s.cliRegistry.StopWith(ctx)
 	s.loadCLITools()
 
 	// Load cached tool metadata (non-dynamic MCPs with valid cache)
