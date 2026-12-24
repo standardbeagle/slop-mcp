@@ -99,6 +99,9 @@ func TestConnectFromConfig_SlowServerDoesNotBlockOthers(t *testing.T) {
 		"slow1": fakeMCP(t, "slow1", "serve", "1500ms"), "slow2": fakeMCP(t, "slow2", "serve", "1500ms"),
 		"slow3": fakeMCP(t, "slow3", "serve", "1500ms"), "fast": fakeMCP(t, "fast", "serve", ""),
 	}}
+	for _, cfg := range conf.MCPs {
+		r.SetConfigured(cfg)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = r.ConnectFromConfig(ctx, conf) }()
