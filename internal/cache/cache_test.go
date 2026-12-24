@@ -191,7 +191,8 @@ func TestStore_IsValid(t *testing.T) {
 
 	// Set entry with matching hash
 	entry := &CacheEntry{
-		ConfigHash: ConfigHash(cfg),
+		ConfigHash:   ConfigHash(cfg),
+		CommandStamp: CommandStamp(cfg), // the machine may have a program of that name
 	}
 	err := store.SetEntry("test", entry)
 	require.NoError(t, err)
