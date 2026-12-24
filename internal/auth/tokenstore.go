@@ -34,6 +34,7 @@ type MCPToken struct {
 	AccessToken   string    `json:"access_token"`
 	RefreshToken  string    `json:"refresh_token,omitempty"`
 	TokenType     string    `json:"token_type"`
+	IssuedAt      time.Time `json:"issued_at,omitzero"` // zero for a token stored before this was recorded
 	ExpiresAt     time.Time `json:"expires_at,omitempty"`
 	Scope         string    `json:"scope,omitempty"`
 	TokenEndpoint string    `json:"token_endpoint,omitempty"` // For refresh token flow
@@ -181,12 +182,26 @@ func (s *TokenStore) ListTokens() ([]*MCPToken, error) {
 	return tokens, nil
 }
 
-// IsExpired checks if a token is expired (with 5 minute buffer).
+// maxExpiryMargin is how long before its end a token is treated as expired, so
+// that it is renewed before a request can fail on it.
+const maxExpiryMargin = 5 * time.Minute
+
+// expiryMargin is maxExpiryMargin, but no more than a tenth of the token's life.
+// A fixed margin makes a token that lives five minutes, the default of some
+// identity providers, expired from the start.
+func (t *MCPToken) expiryMargin() time.Duration {
+	if t.IssuedAt.IsZero() {
+		return maxExpiryMargin
+	}
+	return max(0, min(maxExpiryMargin, t.ExpiresAt.Sub(t.IssuedAt)/10))
+}
+
+// IsExpired reports whether a token has expired or is about to.
 func (t *MCPToken) IsExpired() bool {
 	if t.ExpiresAt.IsZero() {
 		return false // No expiry set
 	}
-	return time.Now().Add(5 * time.Minute).After(t.ExpiresAt)
+	return time.Now().Add(t.expiryMargin()).After(t.ExpiresAt)
 }
 
 // OAuthFlow handles the OAuth authorization flow for an MCP server.

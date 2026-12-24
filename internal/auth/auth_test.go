@@ -191,6 +191,20 @@ func TestRefreshTokenRejectsMissingAccessToken(t *testing.T) {
 	assert.Contains(t, err.Error(), "missing access_token")
 }
 
+// The first refresh of a token stored without its issue time records it, so the
+// new token is not refreshed again on the next request.
+func TestRefreshToken_ShortLivedTokenIsUsable(t *testing.T) {
+	withDefaultTransport(t, func(*http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"access_token":"new","expires_in":300}`), nil
+	})
+	old := &MCPToken{RefreshToken: "refresh", ExpiresAt: time.Now().Add(4 * time.Minute)}
+	require.True(t, old.IsExpired(), "its lifetime is unknown")
+
+	refreshed, err := RefreshToken(context.Background(), old, "https://auth.example/token")
+	require.NoError(t, err)
+	assert.False(t, refreshed.IsExpired())
+}
+
 func TestDecodeTokenEndpointResponseIncludesErrorBody(t *testing.T) {
 	resp := &http.Response{
 		StatusCode: http.StatusBadRequest,
