@@ -1,0 +1,64 @@
+// A server that is back while the background reconnect still waits for its next attempt, and a call to it.
+//
+// The variant without the protection: a call does not connect an MCP that is reconnecting. `statewalk
+// check` must report the invariant below as broken; see ../reconnect-delay-race.kdl.
+model "unprotected-reconnect-delay-race"
+fixture "one-lost-mcp"
+
+actor "slop" role="slop"
+
+machine "Mcp" {
+    state "Reconnecting" initial=#true observe="the background loop waits for its next attempt"
+    state "Connected" terminal=#true observe="a session is live"
+    instance "m"
+}
+
+machine "Server" {
+    state "Down" initial=#true observe="does not answer"
+    state "Up" terminal=#true observe="would answer"
+    instance "s"
+
+    action "back" environment=#true description="the server has restarted" {
+        move from="Down" to="Up"
+        roles "slop"
+    }
+}
+
+machine "Loop" {
+    state "Delay" initial=#true observe="waits, for up to a minute"
+    state "Done" terminal=#true observe="has ended"
+    instance "l"
+
+    action "attempt" environment=#true description="connects an MCP that still needs it" {
+        move from="Delay" to="Done"
+        roles "slop"
+        requires "s is Up and m is Reconnecting" bound=#true
+        effect instance="m" from="Reconnecting" to="Connected"
+    }
+    action "leave" environment=#true description="finds that a call has connected it" {
+        move from="Delay" to="Done"
+        roles "slop"
+        requires "m is Connected" bound=#true
+    }
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="has not been made"
+    state "Served" terminal=#true observe="went through"
+    state "Refused" terminal=#true observe="refused although the server is back"
+    instance "c"
+
+    action "call" environment=#true description="needs a session that is there" {
+        move from="Idle" to="Served"
+        roles "slop"
+        requires "s is Up and m is Connected" bound=#true
+        effect instance="m" from="Reconnecting" to="Connected"
+    }
+    action "refused" environment=#true description="finds the MCP reconnecting and gives up" {
+        move from="Idle" to="Refused"
+        roles "slop"
+        requires "s is Up and m is Reconnecting" bound=#true
+    }
+}
+
+invariant "no-call-refused-while-the-server-is-up" "count(Call, Refused) == 0"
