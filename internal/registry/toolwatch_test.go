@@ -239,9 +239,23 @@ func TestToolWatch(t *testing.T) {
 	watch.installed(500*time.Millisecond, refresh)
 	assert.False(t, watch.running, "the connect has listed what changed before")
 
+	idle := func() {
+		require.Eventually(t, func() bool {
+			watch.mu.Lock()
+			defer watch.mu.Unlock()
+			return !watch.running
+		}, 20*time.Second, time.Millisecond)
+	}
 	for range 3 {
 		watch.notify()
+		time.Sleep(20 * time.Millisecond)
 	}
+	receive(t, begun, "nothing is listed")
+	goOn <- struct{}{}
+	idle()
+	assert.Empty(t, begun, "one listing is enough for those that come close together")
+
+	watch.notify()
 	receive(t, begun, "nothing is listed")
 	for range 5 {
 		watch.notify()
@@ -249,12 +263,8 @@ func TestToolWatch(t *testing.T) {
 	goOn <- struct{}{}
 	receive(t, begun, "what changed during the listing is lost")
 	goOn <- struct{}{}
-	require.Eventually(t, func() bool {
-		watch.mu.Lock()
-		defer watch.mu.Unlock()
-		return !watch.running
-	}, 20*time.Second, time.Millisecond)
-	assert.Empty(t, begun, "one listing is enough for those that come close together")
+	idle()
+	assert.Empty(t, begun, "one listing is enough for what changed during another")
 
 	var early toolWatch
 	early.listing()
