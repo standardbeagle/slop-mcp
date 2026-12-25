@@ -223,6 +223,7 @@ type mcpState struct {
 	reconnectAttempts int          // Number of reconnection attempts since last successful connect
 	lastReconnect     time.Time    // Time of last reconnection attempt
 	lastFailure       time.Time    // Time of last failed connect (gates lazy retry from StateError)
+	triedLogin        string       // In StateNeedsAuth: the access token the server refused, if any
 	healthStatus      HealthStatus // Last health check result
 	lastHealthCheck   time.Time    // Time of last health check
 	healthError       error        // Error from last health check if unhealthy
@@ -283,6 +284,7 @@ type Registry struct {
 	headerWait        time.Duration             // defaultHeaderWait, shorter in tests
 	toolSettle        time.Duration             // defaultToolSettle, shorter in tests
 	backoff           func(int) time.Duration   // calculateBackoff, controlled by tests
+	renewals          map[renewalKey]*renewal   // logins being refreshed
 }
 
 // newRegistry initialises a Registry and seeds the atomic index pointer.
@@ -295,6 +297,7 @@ func newRegistry(r *Registry) *Registry {
 	r.headerWait = defaultHeaderWait
 	r.toolSettle = defaultToolSettle
 	r.backoff = calculateBackoff
+	r.renewals = make(map[renewalKey]*renewal)
 	return r
 }
 
@@ -547,7 +550,8 @@ func (r *Registry) ensureSnapshot(mcpName string) (cur MCPState, cfg config.MCPC
 // outcome. StateError retries at most once per ErrorRetryInterval; within the
 // window it fails fast with the stored error (no connect storm). So does
 // StateReconnecting: the next attempt of the background reconnect may be a minute
-// away. StateDisconnected is deliberately excluded: it only arises from an
+// away. StateNeedsAuth connects once there is a login to try (see awaitsLogin).
+// StateDisconnected is deliberately excluded: it only arises from an
 // explicit disconnect, so auto-connecting would resurrect MCPs the user removed.
 func (r *Registry) EnsureConnected(ctx context.Context, mcpName string) error {
 	cur, _, lastFailure, lastErr, exists := r.ensureSnapshot(mcpName)
@@ -565,6 +569,10 @@ func (r *Registry) EnsureConnected(ctx context.Context, mcpName string) error {
 				mcpName, (ErrorRetryInterval - time.Since(lastFailure)).Round(time.Second), lastErr)
 		}
 		// Backoff window elapsed: allow one reconnect attempt below.
+	case StateNeedsAuth:
+		if err := r.awaitsLogin(mcpName); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("MCP %s is in state %s, cannot connect", mcpName, cur)
 	}
@@ -592,6 +600,11 @@ func (r *Registry) EnsureConnected(ctx context.Context, mcpName string) error {
 		if !lastFailure.IsZero() && time.Since(lastFailure) < ErrorRetryInterval {
 			return fmt.Errorf("MCP %s is in error state (retry in %s): %w",
 				mcpName, (ErrorRetryInterval - time.Since(lastFailure)).Round(time.Second), lastErr)
+		}
+	case StateNeedsAuth:
+		// A concurrent attempt may just have been refused with the same login.
+		if err := r.awaitsLogin(mcpName); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("MCP %s is in state %s, cannot connect", mcpName, cur)
@@ -796,6 +809,9 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	}
 	r.mu.Unlock()
 
+	var creds *credentials // nil unless the server is reached over HTTP
+	var refused *refusal   // why it wants a login
+
 	// Helper to set error state
 	setError := func(err error, state MCPState) error {
 		if keep {
@@ -810,6 +826,10 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 			r.mu.Unlock()
 			return err
 		}
+		tried := ""
+		if refused != nil {
+			tried = refused.tried
+		}
 		r.mu.Lock()
 		r.states[cfg.Name] = &mcpState{
 			config:            cfg,
@@ -817,6 +837,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 			err:               err,
 			reconnectAttempts: prevAttempts,
 			lastFailure:       time.Now(),
+			triedLogin:        tried,
 		}
 		r.mu.Unlock()
 		return err
@@ -838,7 +859,6 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	// Create transport based on type
 	var transport mcp.Transport
 	var stderr *stderrTail
-	var login *loginWatch // nil unless the server is reached over HTTP
 	switch cfg.Type {
 	case "command", "stdio", "":
 		cmd := exec.Command(cfg.Command, cfg.Args...)
@@ -857,23 +877,21 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		}
 
 	case "sse":
-		login = &loginWatch{base: http.DefaultTransport}
+		creds = r.newCredentials(cfg, http.DefaultTransport)
 		sseTransport := &mcp.SSEClientTransport{
 			Endpoint: cfg.URL,
 		}
-		// Apply custom headers and/or OAuth token (refreshes expired tokens automatically)
-		sseTransport.HTTPClient = r.buildHTTPClient(cfg, login)
+		sseTransport.HTTPClient = &http.Client{Transport: creds}
 		// The SDK ties the event stream to the context it is dialed with, and
 		// connectCtx below ends when this function returns.
 		transport = sessionTransport{sseTransport}
 
 	case "http", "streamable":
-		login = &loginWatch{base: &headerTimeout{base: http.DefaultTransport, wait: r.headerWaitFor(cfg)}}
+		creds = r.newCredentials(cfg, &headerTimeout{base: http.DefaultTransport, wait: r.headerWaitFor(cfg)})
 		streamTransport := &mcp.StreamableClientTransport{
 			Endpoint: cfg.URL,
 		}
-		// Apply custom headers and/or OAuth token (refreshes expired tokens automatically)
-		streamTransport.HTTPClient = r.buildHTTPClient(cfg, login)
+		streamTransport.HTTPClient = &http.Client{Transport: creds}
 		transport = streamTransport
 
 	default:
@@ -891,10 +909,10 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	session, err := client.Connect(connectCtx, dialed, nil)
 	if err != nil {
 		dialed.abandon()
-		// StateNeedsAuth has no retry path, so only a server that asked for a
-		// login leads there.
-		if login.needsLogin(err) {
-			return setError(stderr.explain(fmt.Errorf("authentication required: %w", err)), StateNeedsAuth)
+		// Only a login leads out of StateNeedsAuth, so only a server that asked
+		// for one leads there.
+		if refused = creds.wantsLogin(err); refused != nil {
+			return setError(refused.explain(cfg, err), refused.state())
 		}
 		// The SDK closed the session of a failed handshake, so a subprocess has
 		// exited and its stderr is complete.
@@ -1903,7 +1921,8 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 	}
 	callCtx, done := conn.calls.begin(ctx)
 	defer done()
-	result, err := conn.session.CallTool(callCtx, &mcp.CallToolParams{
+	var watch atomic.Pointer[refusal]
+	result, err := conn.session.CallTool(watchRefusal(callCtx, &watch), &mcp.CallToolParams{
 		Name:      toolName,
 		Arguments: args,
 	})
@@ -1917,6 +1936,9 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 	}
 	if ctx.Err() == nil && errors.Is(context.Cause(callCtx), errDisconnected) {
 		return nil, fmt.Errorf("MCP %s: %w before tool '%s' answered", mcpName, errDisconnected, toolName)
+	}
+	if refused := watch.Load(); refused != nil {
+		return nil, r.loseLogin(ctx, mcpName, toolName, conn, refused, err)
 	}
 	// Transport death (crashed subprocess, dropped socket, expired session): drop
 	// the dead session so the next call reconnects instead of hitting the same
@@ -1936,11 +1958,12 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 func (r *Registry) connectionFor(ctx context.Context, mcpName, toolName string) (*mcpConnection, error) {
 	// Lazy-connect through EnsureConnected: cached/configured MCPs dial on
 	// demand, an in-flight connect (StateConnecting) is awaited instead of
-	// racing past it, and StateError retries once per ErrorRetryInterval.
+	// racing past it, StateError retries once per ErrorRetryInterval, and
+	// StateNeedsAuth once there is a login to try.
 	r.HasLiveSession(mcpName)
 	state := r.GetState(mcpName)
 	switch state {
-	case StateCached, StateConfigured, StateConnecting, StateReconnecting, StateError:
+	case StateCached, StateConfigured, StateConnecting, StateReconnecting, StateError, StateNeedsAuth:
 		if err := r.EnsureConnected(ctx, mcpName); err != nil {
 			return nil, fmt.Errorf("lazy-connect failed for MCP %s: %w", mcpName, err)
 		}
@@ -2012,6 +2035,21 @@ func deniesTool(answer *jsonrpc.Error, toolName string, listed []string) bool {
 		(strings.Contains(message, "not found") || strings.Contains(message, "unknown"))
 }
 
+// loseLogin drops a connection whose server asked for a login instead of
+// answering the call of a tool. The SDK has ended the session.
+func (r *Registry) loseLogin(ctx context.Context, name, toolName string, conn *mcpConnection, refused *refusal, err error) error {
+	cause := refused.explain(conn.config, err)
+	next := refused.state()
+	if !refused.stored {
+		next = StateError // it connected without a login, and may have tools that need none
+	}
+	r.dropConnection(ctx, name, conn, next, refused.tried, cause)
+	if !refused.isCall { // the server has the call, and wants a login for its answer
+		return fmt.Errorf("MCP %s connection lost calling tool '%s': %w", name, toolName, cause)
+	}
+	return fmt.Errorf("MCP %s refused the call of tool '%s': %w", name, toolName, cause)
+}
+
 // markConnectionFailed demotes an MCP to StateError after its connection conn
 // failed, and tears the dead session down. The next call dials at once:
 // ErrorRetryInterval spaces out failed connects, and this was not one. The tools
@@ -2024,6 +2062,12 @@ func deniesTool(answer *jsonrpc.Error, toolName string, listed []string) bool {
 // It waits for the server's last words, not for the session to close, and
 // reports whether it was conn that it demoted.
 func (r *Registry) markConnectionFailed(ctx context.Context, name string, conn *mcpConnection, cause error) bool {
+	return r.dropConnection(ctx, name, conn, StateError, "", cause)
+}
+
+// dropConnection is markConnectionFailed with the state to leave the MCP in, and
+// the access token the server refused, if it did.
+func (r *Registry) dropConnection(ctx context.Context, name string, conn *mcpConnection, next MCPState, tried string, cause error) bool {
 	r.mu.Lock()
 	st, hasState := r.states[name]
 	if !hasState || st.state != StateConnected || r.connections[name] != conn {
@@ -2032,8 +2076,12 @@ func (r *Registry) markConnectionFailed(ctx context.Context, name string, conn *
 	}
 	failed := &mcpState{
 		config: st.config,
-		state:  StateError,
+		state:  next,
 		err:    cause,
+	}
+	if next == StateNeedsAuth {
+		failed.lastFailure = time.Now()
+		failed.triedLogin = tried
 	}
 	r.states[name] = failed
 	delete(r.connections, name)
@@ -2051,7 +2099,7 @@ func (r *Registry) markConnectionFailed(ctx context.Context, name string, conn *
 	r.mu.Lock()
 	failed.err = cause
 	r.mu.Unlock()
-	r.logger.Warn("MCP connection lost, marked for reconnect", "mcp_name", name, "error", cause)
+	r.logger.Warn("MCP connection lost", "mcp_name", name, "state", next, "error", cause)
 	return true
 }
 
@@ -2914,12 +2962,13 @@ func (r *Registry) getValidToken(ctx context.Context, serverName, serverURL stri
 		return nil
 	}
 
-	return r.refreshStoredToken(ctx, store, token, serverURL)
+	return r.shareRefresh(ctx, store, token, serverURL, "")
 }
 
 // refreshStoredToken renews an expired token that was just read from store and
-// saves the result. It returns nil if there is no usable token any more.
-func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStore, token *auth.MCPToken, serverURL string) *auth.MCPToken {
+// saves the result. It returns nil if there is no usable token any more. A token
+// the server has refused is renewed too, unless someone has done that already.
+func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStore, token *auth.MCPToken, serverURL, refused string) *auth.MCPToken {
 	serverName := token.ServerName
 
 	// Take a cross-process lock around the re-check + refresh + save so two
@@ -2934,7 +2983,7 @@ func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStor
 			if !fresh.IsFor(serverURL) {
 				return nil // someone logged in to another server of that name
 			}
-			if !fresh.IsExpired() {
+			if !fresh.IsExpired() && fresh.AccessToken != refused {
 				return fresh
 			}
 			token = fresh // refresh from the newest stored token

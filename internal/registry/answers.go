@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -106,22 +105,6 @@ func isConnectionError(err error) bool {
 	return false
 }
 
-// loginWatch notes whether an HTTP server asked for a login. The SDK reports a
-// status by its text only, among others such as the server's address.
-type loginWatch struct {
-	base  http.RoundTripper
-	asked atomic.Bool
-}
-
-func (w *loginWatch) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := w.base.RoundTrip(req)
-	// Ending the session of a connect that failed is no part of the connect.
-	if err == nil && !endsSession(req) && asksForLogin(resp) {
-		w.asked.Store(true)
-	}
-	return resp, err
-}
-
 // endsSession tells whether req is the DELETE that ends a session, or a redirect
 // of it, which may be a GET.
 func endsSession(req *http.Request) bool {
@@ -141,16 +124,9 @@ func asksForLogin(resp *http.Response) bool {
 	return resp.StatusCode >= 400 && invalidToken.MatchString(challenge)
 }
 
-// needsLogin reports whether a connect failed for want of a login. Some HTTP
-// servers say so in their answer instead of by a status. A subprocess, without a
-// watch, has no login here that could help.
-func (w *loginWatch) needsLogin(err error) bool {
-	if w == nil {
-		return false
-	}
-	if w.asked.Load() {
-		return true
-	}
+// saysLoginNeeded reports whether a server asked for a login in its answer to a
+// request, as some HTTP servers do, instead of by a status.
+func saysLoginNeeded(err error) bool {
 	answer := serverAnswer(err)
 	if answer == nil {
 		return false

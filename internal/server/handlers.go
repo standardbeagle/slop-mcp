@@ -896,7 +896,7 @@ func (s *Server) handleGetMetadata(
 	// connect it first so we can fetch prompts, resources, etc.
 	if input.MCPName != "" {
 		switch s.registry.GetState(input.MCPName) {
-		case registry.StateCached, registry.StateError, registry.StateReconnecting:
+		case registry.StateCached, registry.StateError, registry.StateReconnecting, registry.StateNeedsAuth:
 			if err := s.registry.EnsureConnected(ctx, input.MCPName); err != nil {
 				s.logger.Debug("failed to lazy-connect for metadata", "mcp_name", input.MCPName, "error", err)
 			}

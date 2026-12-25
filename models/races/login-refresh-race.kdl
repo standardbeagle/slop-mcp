@@ -1,0 +1,55 @@
+// Two slop-mcp processes, each with a call whose login the server refuses at the same time. (Calls of one process
+// share a renewal.) A refresh token may be good for one use only:
+// spending it a second time can end the login altogether.
+//
+// The protection: under the lock of the token file, a call first looks whether the stored login is still the
+// one that was refused. If not, it uses the stored one. unprotected/ holds the same model without that look.
+//
+//   statewalk check models/races/login-refresh-race.kdl               no violation
+//   statewalk check models/races/unprotected/login-refresh-race.kdl   breaks the invariant
+//
+// The forced order is TestRefreshStoredToken_TakesTheLoginAnotherProcessRenewed in
+// internal/registry/token_refresh_test.go.
+model "login-refresh-race"
+fixture "one-refused-login"
+
+actor "slop" role="slop"
+
+machine "Login" {
+    state "Refused" initial=#true terminal=#true observe="the server no longer accepts the stored login"
+    state "Renewed" terminal=#true observe="a new login is stored"
+    instance "t"
+}
+
+machine "Call" {
+    state "Sent" initial=#true observe="under way with the refused login"
+    state "Waiting" observe="was refused, waits for the lock"
+    state "Locked" observe="holds the lock"
+    state "Served" terminal=#true observe="went through with the new login"
+    state "SpentAgain" terminal=#true observe="spent a refresh token that was spent already"
+    instance "a"
+    instance "b"
+
+    action "refuse" environment=#true description="the server answers 401" {
+        move from="Sent" to="Waiting"
+        roles "slop"
+    }
+    action "lock" environment=#true description="gets the lock of the token file" {
+        move from="Waiting" to="Locked"
+        roles "slop"
+        requires "count(Call, Locked) == 0" bound=#true
+    }
+    action "renew" environment=#true description="spends the refresh token and stores the new login" {
+        move from="Locked" to="Served"
+        roles "slop"
+        requires "t is Refused" bound=#true
+        effect instance="t" from="Refused" to="Renewed"
+    }
+    action "share" environment=#true description="finds that the login was renewed" {
+        move from="Locked" to="Served"
+        roles "slop"
+        requires "t is Renewed" bound=#true
+    }
+}
+
+invariant "a-refresh-token-is-spent-once" "count(Call, SpentAgain) == 0"
