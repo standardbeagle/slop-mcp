@@ -35,6 +35,7 @@ type CacheEntry struct {
 	ServerName    string           `json:"server_name"`    // From InitializeResult.ServerInfo.Name
 	ServerVersion string           `json:"server_version"` // From InitializeResult.ServerInfo.Version
 	Tools         []CachedToolInfo `json:"tools"`          // Full tool list with schemas
+	EveryPage     bool             `json:"every_page"`     // Older versions kept the first page of the list only
 	CachedAt      time.Time        `json:"cached_at"`
 }
 
@@ -139,9 +140,10 @@ func CommandStamp(cfg config.MCPConfig) string {
 
 // Matches reports whether the entry still describes the server cfg launches:
 // same configuration, same executable. An entry written before stamps existed
-// does not match a command that resolves, so it is refreshed once.
+// does not match a command that resolves, so it is refreshed once, and so is one
+// that may hold only the first page of the tools.
 func (e *CacheEntry) Matches(cfg config.MCPConfig) bool {
-	return e != nil && e.ConfigHash == ConfigHash(cfg) && e.CommandStamp == CommandStamp(cfg)
+	return e != nil && e.EveryPage && e.ConfigHash == ConfigHash(cfg) && e.CommandStamp == CommandStamp(cfg)
 }
 
 // sortedMapString returns a deterministic string representation of a map.

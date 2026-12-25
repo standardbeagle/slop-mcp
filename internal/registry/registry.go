@@ -476,8 +476,8 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 		if r.setCachedLocked(mcpCfg, tools) {
 			changed = true
 			loaded++
-			// The binary was replaced since the list was made. Serve the old list
-			// meanwhile -- ConnectFromConfig refreshes it in the background.
+			// The binary was replaced since the list was made, or the list may not be
+			// complete. Serve the old one meanwhile -- ConnectFromConfig refreshes it in the background.
 			if !entry.Matches(mcpCfg) {
 				if r.staleCache == nil {
 					r.staleCache = make(map[string]bool)
@@ -668,6 +668,7 @@ func (r *Registry) updateCache(mcpName string) {
 		ServerName:    serverName,
 		ServerVersion: serverVersion,
 		Tools:         cachedTools,
+		EveryPage:     true,
 		CachedAt:      time.Now(),
 	}
 
@@ -1745,21 +1746,21 @@ func (f *metadataFetch) run(ctx context.Context, name string, session *mcp.Clien
 		}
 	}
 	if caps.Prompts != nil {
-		if result, err := session.ListPrompts(ctx, nil); err != nil {
+		if prompts, err := listPrompts(ctx, session); err != nil {
 			f.failed("prompts", err)
 		} else {
-			f.update(func(m *MCPMetadata) { m.Prompts = promptInfos(result.Prompts) })
+			f.update(func(m *MCPMetadata) { m.Prompts = promptInfos(prompts) })
 		}
 	}
 	if caps.Resources != nil {
-		if result, err := session.ListResources(ctx, nil); err != nil {
+		if resources, err := listResources(ctx, session); err != nil {
 			f.failed("resources", err)
 		} else {
-			f.update(func(m *MCPMetadata) { m.Resources = resourceInfos(result.Resources) })
+			f.update(func(m *MCPMetadata) { m.Resources = resourceInfos(resources) })
 		}
 		// A server may have resources and not know the templates method.
-		if result, err := session.ListResourceTemplates(ctx, nil); err == nil {
-			f.update(func(m *MCPMetadata) { m.ResourceTemplates = templateInfos(result.ResourceTemplates) })
+		if templates, err := listResourceTemplates(ctx, session); err == nil {
+			f.update(func(m *MCPMetadata) { m.ResourceTemplates = templateInfos(templates) })
 		} else if rpcErr := (*jsonrpc.Error)(nil); !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeMethodNotFound {
 			f.failed("resource templates", err)
 		}
@@ -2270,13 +2271,13 @@ func offersTools(session *mcp.ClientSession) bool {
 // Pure network/CPU work: no registry state is touched, so it is safe to call
 // without holding any lock.
 func fetchTools(ctx context.Context, mcpName string, session *mcp.ClientSession) ([]ToolInfo, error) {
-	result, err := session.ListTools(ctx, nil)
+	listed, err := listTools(ctx, session)
 	if err != nil {
 		return nil, err
 	}
 
-	tools := make([]ToolInfo, 0, len(result.Tools))
-	for _, tool := range result.Tools {
+	tools := make([]ToolInfo, 0, len(listed))
+	for _, tool := range listed {
 		var inputSchema map[string]any
 		if schema, ok := tool.InputSchema.(map[string]any); ok {
 			inputSchema = schema
