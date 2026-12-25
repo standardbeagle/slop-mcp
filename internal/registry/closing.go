@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -51,14 +50,6 @@ func (s *callSet) busySince(before callActivity) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return (before.running > 0 || now != before) && time.Since(s.since) < maxBusy
-}
-
-// isAnswer tells whether an error came from the server. The SDK reports a request
-// that did not get through, or got an HTTP error, with a code of its own.
-func isAnswer(err error) bool {
-	const rejectedByTransport = -32005
-	var rpcErr *jsonrpc.Error
-	return errors.As(err, &rpcErr) && rpcErr.Code != rejectedByTransport
 }
 
 func (s *callSet) gotAnswer() {

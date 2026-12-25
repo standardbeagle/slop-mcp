@@ -24,13 +24,20 @@ import (
 // TestModel_LostSession takes the real registry through every transition of
 // models/races/lost-session-race.kdl, with this binary as the driver.
 func TestModel_LostSession(t *testing.T) {
+	walkModel(t, "lost-session-race", "drive-lost-session")
+}
+
+// walkModel generates the scenarios of a model in models/races and runs them
+// against this binary, started with SLOP_TEST_MCP=mode as the driver.
+func walkModel(t *testing.T, name, mode string) {
+	t.Helper()
 	statewalk, err := exec.LookPath("statewalk")
 	if err != nil {
 		t.Skip("statewalk is not installed")
 	}
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	model := filepath.Join("..", "..", "models", "races", "lost-session-race.kdl")
+	model := filepath.Join("..", "..", "models", "races", name+".kdl")
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
@@ -41,7 +48,7 @@ func TestModel_LostSession(t *testing.T) {
 		t.Logf("%s", out)
 	}
 	run("gen", model, "--out", dir)
-	t.Setenv("SLOP_TEST_MCP", "drive-lost-session")
+	t.Setenv("SLOP_TEST_MCP", mode)
 	run("run", model, dir, "--driver", "'"+exe+"'")
 }
 
@@ -77,7 +84,7 @@ func (c *waitingContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-func newLostSession() (*lostSession, error) {
+func newLostSession() (modelScenario, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -109,9 +116,6 @@ func newLostSession() (*lostSession, error) {
 }
 
 func (s *lostSession) close() {
-	if s == nil {
-		return
-	}
 	s.letGo()
 	s.r.Close()
 	_ = os.RemoveAll(s.dir)
@@ -260,10 +264,23 @@ func (s *lostSession) observe(machine, instance string) (string, error) {
 	return "", fmt.Errorf("unknown machine %q", machine)
 }
 
-// driveLostSession speaks statewalk's driver protocol on stdin and stdout.
-func driveLostSession() {
-	var s *lostSession
-	defer func() { s.close() }()
+// modelScenario is the real thing that a model describes, in one scenario.
+type modelScenario interface {
+	perform(action, instance string) error
+	observe(machine, instance string) (string, error)
+	close()
+}
+
+// driveModel speaks statewalk's driver protocol on stdin and stdout.
+func driveModel(start func() (modelScenario, error)) {
+	var s modelScenario
+	end := func() {
+		if s != nil {
+			s.close()
+			s = nil
+		}
+	}
+	defer end()
 	out := json.NewEncoder(os.Stdout)
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
@@ -278,8 +295,8 @@ func driveLostSession() {
 			case "hello":
 				reply["driver"], reply["adapters"] = "slop-mcp-registry", []string{"registry"}
 			case "reset":
-				s.close()
-				s, err = newLostSession()
+				end()
+				s, err = start()
 			case "perform":
 				reply["result"], err = "done", s.perform(req.Action, req.Instance)
 			case "observe":

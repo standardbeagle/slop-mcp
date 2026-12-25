@@ -14,7 +14,7 @@ import (
 )
 
 // connectHangingServer connects a server whose tool "hang" answers when the test
-// says so, or at its end, and whose tool "broken" fails like a dead connection.
+// says so, or at its end.
 func connectHangingServer(t *testing.T, r *Registry, name string, more ...mcp.Middleware) (running <-chan struct{}, answer func()) {
 	t.Helper()
 	started, release := make(chan struct{}, 10), make(chan struct{})
@@ -29,14 +29,6 @@ func connectHangingServer(t *testing.T, r *Registry, name string, more ...mcp.Mi
 			<-release
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil, nil
 		})
-	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if call, ok := req.(*mcp.CallToolRequest); ok && call.Params.Name == "broken" {
-				return nil, errors.New("unexpected EOF")
-			}
-			return next(ctx, method, req)
-		}
-	})
 	server.AddReceivingMiddleware(more...)
 	connectInMemory(t, r, name, server, nil)
 	t.Cleanup(answer) // runs before the server is closed, which waits for the tool

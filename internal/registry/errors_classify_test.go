@@ -3,6 +3,7 @@ package registry
 import (
 	"fmt"
 	"io"
+	"syscall"
 	"testing"
 )
 
@@ -17,6 +18,7 @@ func TestIsConnectionError(t *testing.T) {
 		fmt.Errorf("mcp session closed"),
 		fmt.Errorf("signal: killed"),
 		fmt.Errorf("process exited with status 1"),
+		fmt.Errorf("dial: %w", syscall.Errno(10061)), // refused, on Windows
 	}
 	for _, err := range connCases {
 		if !isConnectionError(err) {
