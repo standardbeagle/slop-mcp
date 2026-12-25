@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,6 +53,34 @@ func TestToolListChanged_ListsTheToolsAgain(t *testing.T) {
 		return err == nil && entry != nil && len(entry.Tools) == 1 && entry.Tools[0].Name == "second"
 	}, 20*time.Second, time.Millisecond, "the next start would offer the old tools")
 	assert.Equal(t, []string{"second"}, toolNames(r, "srv"))
+}
+
+// The old version still runs after an upgrade in place. Its list must not pass for
+// that of the new version, or nothing lists the tools again at the next start.
+func TestToolListChanged_DoesNotHideAnUpgrade(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := fakeMCP(t, "srv", "serve", "")
+	program, err := os.ReadFile(cfg.Command)
+	require.NoError(t, err)
+	cfg.Command = filepath.Join(t.TempDir(), filepath.Base(cfg.Command))
+	require.NoError(t, os.WriteFile(cfg.Command, program, 0o755))
+	r, store := newTestRegistryWithCache(t)
+	t.Cleanup(func() { _ = r.Close() })
+	require.NoError(t, r.Connect(context.Background(), cfg))
+	r.updateCache("srv")
+	entry, err := store.GetEntry("srv")
+	require.NoError(t, err)
+	require.True(t, entry.Matches(cfg))
+
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(cfg.Command, later, later))
+	r.mu.RLock()
+	conn := r.connections["srv"]
+	r.mu.RUnlock()
+	r.refreshTools("srv", conn)
+	entry, err = store.GetEntry("srv")
+	require.NoError(t, err)
+	assert.False(t, entry.Matches(cfg))
 }
 
 // A listing that fails is no reason to forget the tools there are.
