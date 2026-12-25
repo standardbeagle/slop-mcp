@@ -1,0 +1,67 @@
+// The variant without the protection: a listing is written whenever it comes, unless the new session is in use
+// already. `statewalk check` must report the invariant below as broken; see ../tool-list-race.kdl.
+model "unprotected-tool-list-race"
+fixture "one-connected-server"
+
+actor "slop" role="slop"
+
+machine "Session" {
+    state "Old" initial=#true terminal=#true observe="connected to the server there was"
+    state "Dialing" observe="the new server is starting; the connect holds the lock"
+    state "Indexed" observe="its tools are in the index, its session is not in use yet"
+    state "New" terminal=#true observe="connected to the new server"
+    instance "m"
+
+    action "register" environment=#true description="a config under the name of the connected MCP" {
+        move from="Old" to="Dialing"
+        roles "slop"
+    }
+    action "fail" environment=#true description="the new config was wrong" {
+        move from="Dialing" to="Old"
+        roles "slop"
+    }
+    action "index" environment=#true description="the new server has listed its tools" {
+        move from="Dialing" to="Indexed"
+        roles "slop"
+        effect instance="i" from="OldServer" to="NewServer"
+    }
+    action "install" environment=#true description="the new session can be seen" {
+        move from="Indexed" to="New"
+        roles "slop"
+    }
+}
+
+machine "Index" {
+    state "OldServer" initial=#true terminal=#true observe="tools of the old server"
+    state "NewServer" terminal=#true observe="tools of the new server"
+    instance "i"
+
+    action "write" environment=#true description="the refresh puts the old server's list into the index" {
+        move from="OldServer" to="OldServer"
+        move from="NewServer" to="OldServer"
+        roles "slop"
+        requires "r is Listed and m in (Old, Dialing, Indexed)" bound=#true
+        effect instance="r" from="Listed" to="Written"
+    }
+}
+
+machine "Refresh" {
+    state "Idle" initial=#true terminal=#true observe="nothing changed"
+    state "Listed" observe="the old server has listed its changed tools"
+    state "Written" terminal=#true observe="they are in the index"
+    state "Dropped" terminal=#true observe="they are of no use any more"
+    instance "r"
+
+    action "list" environment=#true description="the old server says that its tools changed" {
+        move from="Idle" to="Listed"
+        roles "slop"
+        requires "m in (Old, Dialing)" bound=#true
+    }
+    action "drop" environment=#true description="finds the session replaced" {
+        move from="Listed" to="Dropped"
+        roles "slop"
+        requires "m is New" bound=#true
+    }
+}
+
+invariant "a-session-has-its-own-tools" "m in (Old, Dialing, Indexed) or i is NewServer"
