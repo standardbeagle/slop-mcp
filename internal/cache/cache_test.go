@@ -193,6 +193,7 @@ func TestStore_IsValid(t *testing.T) {
 	entry := &CacheEntry{
 		ConfigHash:   ConfigHash(cfg),
 		CommandStamp: CommandStamp(cfg), // the machine may have a program of that name
+		EveryPage:    true,
 	}
 	err := store.SetEntry("test", entry)
 	require.NoError(t, err)
