@@ -1430,8 +1430,7 @@ func cmdMCPStatus(args []string) {
 
 	url := fmt.Sprintf("http://localhost:%d/status", opts.port)
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(url)
+	resp, err := getFromServer(url, 10*time.Second)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error connecting to server at %s: %v\n", url, err)
 		fmt.Fprintf(os.Stderr, "Make sure slop-mcp is running with: slop-mcp serve --port %d\n", opts.port)
@@ -1446,7 +1445,7 @@ func cmdMCPStatus(args []string) {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(os.Stderr, "Server error: %s\n", strings.TrimSpace(string(body)))
+		fmt.Fprintf(os.Stderr, "Server error: %s\n", serverErrorText(resp.StatusCode, body))
 		os.Exit(1)
 	}
 
@@ -1483,6 +1482,31 @@ func cmdMCPStatus(args []string) {
 		}
 		fmt.Println()
 	}
+}
+
+// getFromServer asks a running `slop-mcp serve --port`, with the bearer token
+// that server was started with when this shell has it.
+func getFromServer(url string, timeout time.Duration) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if token := strings.TrimSpace(os.Getenv(httpTokenEnv)); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := &http.Client{Timeout: timeout}
+	return client.Do(req)
+}
+
+// httpTokenEnv names the variable `slop-mcp serve` takes its bearer token from.
+const httpTokenEnv = "SLOP_MCP_HTTP_TOKEN"
+
+func serverErrorText(status int, body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if status == http.StatusUnauthorized {
+		text += fmt.Sprintf(" (set %s to the token the server was started with)", httpTokenEnv)
+	}
+	return text
 }
 
 type mcpStatusOptions struct {
@@ -1542,7 +1566,8 @@ Options:
   --help, -h       Show this help
 
 This command queries a running slop-mcp server to show the connection
-status of all configured MCPs.
+status of all configured MCPs. If the server requires a bearer token, set
+SLOP_MCP_HTTP_TOKEN to it.
 
 MCP States:
   configured    - MCP is in config but not yet connected
@@ -1766,8 +1791,7 @@ func cmdMCPMetadata(args []string) {
 		endpoint += "?mcp_name=" + url.QueryEscape(opts.mcpName)
 	}
 
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Get(endpoint)
+	resp, err := getFromServer(endpoint, 60*time.Second)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error connecting to server at %s: %v\n", endpoint, err)
 		fmt.Fprintf(os.Stderr, "Make sure slop-mcp is running with: slop-mcp serve --port %d\n", opts.port)
@@ -1782,7 +1806,7 @@ func cmdMCPMetadata(args []string) {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(os.Stderr, "Server error: %s\n", strings.TrimSpace(string(body)))
+		fmt.Fprintf(os.Stderr, "Server error: %s\n", serverErrorText(resp.StatusCode, body))
 		os.Exit(1)
 	}
 
@@ -1900,6 +1924,8 @@ for all connected MCPs, including:
   - Prompts with arguments
   - Resources
   - Resource templates
+
+If the server requires a bearer token, set SLOP_MCP_HTTP_TOKEN to it.
 
 Examples:
   slop-mcp mcp metadata                        # Show all metadata

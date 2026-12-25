@@ -1,0 +1,57 @@
+// The variant without the protection: a call counts only a login that was stored after the refusal was noted.
+// `statewalk check` must report the invariant below as broken; see ../login-noticed-race.kdl.
+model "unprotected-login-noticed-race"
+fixture "one-mcp-without-login"
+
+actor "slop" role="slop"
+
+machine "Mcp" {
+    state "Dialing" initial=#true observe="has asked the server without a login"
+    state "NeedsLogin" terminal=#true observe="the refusal is noted"
+    state "Connected" terminal=#true observe="connected with the login"
+    instance "m"
+
+    action "refuse" environment=#true description="the server's 401 arrives" {
+        move from="Dialing" to="NeedsLogin"
+        roles "slop"
+    }
+}
+
+machine "Login" {
+    state "None" initial=#true terminal=#true observe="no login is stored"
+    state "Early" terminal=#true observe="stored before the refusal was noted"
+    state "Late" terminal=#true observe="stored after that"
+    instance "t"
+
+    action "login-early" environment=#true description="the user logs in during the dial" {
+        move from="None" to="Early"
+        roles "slop"
+        requires "m is Dialing" bound=#true
+    }
+    action "login-late" environment=#true description="the user logs in after the refusal" {
+        move from="None" to="Late"
+        roles "slop"
+        requires "m is NeedsLogin" bound=#true
+    }
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="has not been made"
+    state "Served" terminal=#true observe="went through"
+    state "Refused" terminal=#true observe="told to log in although the user has"
+    instance "c"
+
+    action "call" environment=#true description="finds a login that was not refused, and connects" {
+        move from="Idle" to="Served"
+        roles "slop"
+        requires "m is NeedsLogin and t is Late" bound=#true
+        effect instance="m" from="NeedsLogin" to="Connected"
+    }
+    action "overlook" environment=#true description="takes the stored login for the refused one" {
+        move from="Idle" to="Refused"
+        roles "slop"
+        requires "m is NeedsLogin and t is Early" bound=#true
+    }
+}
+
+invariant "a-login-is-noticed" "count(Call, Refused) == 0"

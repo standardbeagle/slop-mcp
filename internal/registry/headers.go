@@ -52,7 +52,9 @@ func (t *headerTimeout) RoundTrip(req *http.Request) (*http.Response, error) {
 			cancel()
 			return nil, err
 		}
-		if opening && (resp.StatusCode < 300 || resp.StatusCode >= 400) { // else the next GET follows the redirect
+		// After a redirect or a refused login, the same GET comes once more.
+		again := resp.StatusCode >= 300 && resp.StatusCode < 400 || asksForLogin(resp)
+		if opening && !again {
 			t.opened.Store(true)
 		}
 		resp.Body = &cancelBody{resp.Body, cancel}
