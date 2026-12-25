@@ -827,6 +827,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	// Create transport based on type
 	var transport mcp.Transport
 	var stderr *stderrTail
+	var login *loginWatch // nil unless the server is reached over HTTP
 	switch cfg.Type {
 	case "command", "stdio", "":
 		cmd := exec.Command(cfg.Command, cfg.Args...)
@@ -845,21 +846,23 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		}
 
 	case "sse":
+		login = &loginWatch{base: http.DefaultTransport}
 		sseTransport := &mcp.SSEClientTransport{
 			Endpoint: cfg.URL,
 		}
 		// Apply custom headers and/or OAuth token (refreshes expired tokens automatically)
-		sseTransport.HTTPClient = r.buildHTTPClient(cfg, http.DefaultTransport)
+		sseTransport.HTTPClient = r.buildHTTPClient(cfg, login)
 		// The SDK ties the event stream to the context it is dialed with, and
 		// connectCtx below ends when this function returns.
 		transport = sessionTransport{sseTransport}
 
 	case "http", "streamable":
+		login = &loginWatch{base: &headerTimeout{base: http.DefaultTransport, wait: r.headerWaitFor(cfg)}}
 		streamTransport := &mcp.StreamableClientTransport{
 			Endpoint: cfg.URL,
 		}
 		// Apply custom headers and/or OAuth token (refreshes expired tokens automatically)
-		streamTransport.HTTPClient = r.buildHTTPClient(cfg, &headerTimeout{base: http.DefaultTransport, wait: r.headerWaitFor(cfg)})
+		streamTransport.HTTPClient = r.buildHTTPClient(cfg, login)
 		transport = streamTransport
 
 	default:
@@ -877,17 +880,9 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	session, err := client.Connect(connectCtx, dialed, nil)
 	if err != nil {
 		dialed.abandon()
-		// Check if error indicates authentication required. Match specific
-		// auth signals only -- a bare "authentication" substring also appears
-		// in unrelated failures (e.g. TLS handshake text) and would wrongly
-		// park the MCP in StateNeedsAuth, which has no retry path.
-		errLower := strings.ToLower(err.Error())
-		if strings.Contains(errLower, "401") ||
-			strings.Contains(errLower, "unauthorized") ||
-			strings.Contains(errLower, "www-authenticate") ||
-			strings.Contains(errLower, "authentication required") ||
-			strings.Contains(errLower, "invalid_token") ||
-			strings.Contains(errLower, "token expired") {
+		// StateNeedsAuth has no retry path, so only a server that asked for a
+		// login leads there.
+		if login.needsLogin(err) {
 			return setError(stderr.explain(fmt.Errorf("authentication required: %w", err)), StateNeedsAuth)
 		}
 		// The SDK closed the session of a failed handshake, so a subprocess has

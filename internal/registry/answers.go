@@ -4,7 +4,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -35,7 +38,8 @@ func serverAnswer(err error) *jsonrpc.Error {
 		if !ok {
 			return nil
 		}
-		// Its own have nothing behind the text, or a colon and the reason.
+		// Its own have nothing behind the text, or a colon and the reason. A
+		// server that says the same is taken at its word: the next call dials.
 		if text, _, _ := strings.Cut(message, ": "); text == "client is closing" || text == "server is closing" {
 			return nil
 		}
@@ -96,6 +100,64 @@ func isConnectionError(err error) bool {
 		"file already closed",
 	} {
 		if strings.Contains(s, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+// loginWatch notes whether an HTTP server asked for a login. The SDK reports a
+// status by its text only, among others such as the server's address.
+type loginWatch struct {
+	base  http.RoundTripper
+	asked atomic.Bool
+}
+
+func (w *loginWatch) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := w.base.RoundTrip(req)
+	// Ending the session of a connect that failed is no part of the connect.
+	if err == nil && !endsSession(req) && asksForLogin(resp) {
+		w.asked.Store(true)
+	}
+	return resp, err
+}
+
+// endsSession tells whether req is the DELETE that ends a session, or a redirect
+// of it, which may be a GET.
+func endsSession(req *http.Request) bool {
+	for req.Response != nil && req.Response.Request != nil {
+		req = req.Response.Request
+	}
+	return req.Method == http.MethodDelete
+}
+
+var invalidToken = regexp.MustCompile(`(?i)(^|[\s,])error\s*=\s*("invalid_token"|invalid_token([\s,]|$))`)
+
+func asksForLogin(resp *http.Response) bool {
+	if resp.StatusCode == http.StatusUnauthorized {
+		return true
+	}
+	challenge := strings.Join(resp.Header.Values("WWW-Authenticate"), ",")
+	return resp.StatusCode >= 400 && invalidToken.MatchString(challenge)
+}
+
+// needsLogin reports whether a connect failed for want of a login. Some HTTP
+// servers say so in their answer instead of by a status. A subprocess, without a
+// watch, has no login here that could help.
+func (w *loginWatch) needsLogin(err error) bool {
+	if w == nil {
+		return false
+	}
+	if w.asked.Load() {
+		return true
+	}
+	answer := serverAnswer(err)
+	if answer == nil {
+		return false
+	}
+	message := strings.ToLower(answer.Message)
+	for _, sign := range []string{"unauthorized", "authentication required", "invalid_token", "token expired"} {
+		if strings.Contains(message, sign) {
 			return true
 		}
 	}

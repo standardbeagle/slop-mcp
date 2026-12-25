@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -164,4 +165,89 @@ func TestServerAnswer_NotTheErrorsOfTheSDK(t *testing.T) {
 	assert.Nil(t, serverAnswer(err))
 	assert.True(t, isConnectionError(err))
 	assert.Nil(t, serverAnswer(nil))
+}
+
+func TestConnect_NeedsAuthOnlyIfAskedForALogin(t *testing.T) {
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	nobody := "http://" + closed.Addr().String()
+	require.NoError(t, closed.Close())
+	status := func(code int, challenge string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if challenge != "" {
+				w.Header().Set("WWW-Authenticate", challenge)
+			}
+			http.Error(w, "no", code)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	for _, tc := range []struct {
+		name, url string
+		want      MCPState
+	}{
+		{"nobody there, 401 in the address", nobody + "/v401/unauthorized", StateError},
+		{"another status", status(http.StatusInternalServerError, "") + "/401", StateError},
+		{"a refusal that no login changes", status(http.StatusForbidden, ""), StateError},
+		{"401", status(http.StatusUnauthorized, ""), StateNeedsAuth},
+		{"a token that is no longer good", status(http.StatusBadRequest, `Bearer error="invalid_token"`), StateNeedsAuth},
+		{"the same without quotes", status(http.StatusForbidden, `Bearer realm=x, error = invalid_token`), StateNeedsAuth},
+		{"the same in capitals", status(http.StatusForbidden, "Bearer ERROR\t=\t\"invalid_token\""), StateNeedsAuth},
+		{"another error that begins alike", status(http.StatusForbidden, `Bearer error="invalid_token_scope"`), StateError},
+	} {
+		for _, kind := range []string{"http", "sse"} {
+			t.Run(kind+" "+tc.name, func(t *testing.T) {
+				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+				r, _ := newTestRegistryWithCache(t)
+				defer r.Close()
+				require.Error(t, r.Connect(context.Background(), config.MCPConfig{Name: "srv", Type: kind, URL: tc.url}))
+				assert.Equal(t, tc.want, r.GetState("srv"))
+			})
+		}
+	}
+
+	t.Run("in the answer", func(t *testing.T) {
+		r, err := connectScripted(t, "initialize", &jsonrpc.Error{Code: -32001, Message: "Unauthorized"})
+		require.Error(t, err)
+		assert.Equal(t, StateNeedsAuth, r.GetState("srv"))
+	})
+
+	for name, refuse := range map[string]http.HandlerFunc{
+		"only when it ends the session": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "no", http.StatusUnauthorized)
+		},
+		"only behind a redirect when it ends the session": func(w http.ResponseWriter, req *http.Request) {
+			http.Redirect(w, req, "/login", http.StatusFound)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			scripted := scriptedServer(func(context.Context, string) *jsonrpc.Error {
+				return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "no database"}
+			})
+			ended := make(chan struct{}, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Method == http.MethodDelete {
+					refuse(w, req)
+					if name == "only when it ends the session" {
+						ended <- struct{}{}
+					}
+					return
+				}
+				if req.URL.Path == "/login" {
+					http.Error(w, "no", http.StatusUnauthorized)
+					ended <- struct{}{}
+					return
+				}
+				w.Header().Set("Mcp-Session-Id", "s")
+				scripted.ServeHTTP(w, req)
+			}))
+			defer srv.Close()
+			r, _ := newTestRegistryWithCache(t)
+			defer r.Close()
+			require.ErrorContains(t, r.Connect(context.Background(), config.MCPConfig{Name: "srv", Type: "http", URL: srv.URL}), "no database")
+			receive(t, ended, "the session was not ended, so this test shows nothing")
+			assert.Equal(t, StateError, r.GetState("srv"))
+		})
+	}
 }
