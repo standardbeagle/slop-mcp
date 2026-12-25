@@ -29,7 +29,9 @@ This will:
 1. Open your default browser
 2. Redirect to the MCP's OAuth consent page
 3. After you authorize, capture the token
-4. **Automatically reconnect** the MCP with new credentials
+4. Store the token
+
+A running slop-mcp uses the new login with its next call to that MCP.
 
 ### Check Status
 
@@ -93,25 +95,13 @@ After v0.3.0:
 
 ## Token Storage
 
-OAuth tokens are stored securely in your system's credential store:
+Tokens are stored in `auth.json` in slop-mcp's user config directory (`~/.config/slop-mcp/` on Linux). The file is not encrypted; only your user account can read it.
 
-| Platform | Storage Location |
-|----------|-----------------|
-| macOS | Keychain |
-| Linux | Secret Service (libsecret) |
-| Windows | Credential Manager |
-
-Fallback: `~/.config/slop-mcp/tokens.json` (encrypted)
+A login belongs to the server it was made for. If you change an MCP's `url` to another server, log in again. After a redirect to another origin (scheme, host or port), neither the login nor the MCP's configured `headers` are sent there: put the final address into the config.
 
 ## Token Refresh
 
-SLOP MCP automatically refreshes tokens when they expire:
-
-1. Before making an MCP call, check token expiry
-2. If expired and refresh token exists, refresh automatically
-3. If refresh fails, prompt for re-authentication
-
-You don't need to manage token lifecycle manually.
+SLOP MCP refreshes a token when it is about to expire, and when the server refuses it. If that does not help, the MCP goes to the state `needs_auth`, and calls to it say how to log in. The next call after the login connects.
 
 ## Configuration for OAuth MCPs
 
@@ -146,29 +136,19 @@ OAuth does not work with `stdio` transport MCPs. The MCP must expose an HTTP end
 curl https://mcp.figma.com/.well-known/oauth-authorization-server
 ```
 
-### "Token expired" errors
+### "Authentication required"
 
-Force a refresh:
-
-```bash
-slop-mcp mcp auth login figma --force
-```
-
-### Browser doesn't open
-
-Set your browser manually:
+Log in again:
 
 ```bash
-export BROWSER=/usr/bin/firefox
 slop-mcp mcp auth login figma
 ```
 
-Or use the URL directly:
+If the MCP has an `Authorization` header in its config and no stored login, the server did not accept that header: correct it there and restart slop-mcp.
 
-```bash
-slop-mcp mcp auth login figma --no-browser
-# Prints URL to copy/paste
-```
+### Browser doesn't open
+
+The command prints the sign-in URL. Open it in a browser on the same machine: the answer goes to a local address.
 
 ### "Connection failed after auth"
 
@@ -210,8 +190,6 @@ slop-mcp mcp auth login figma
 ```bash
 # Authenticate
 slop-mcp mcp auth login <name>
-slop-mcp mcp auth login <name> --force
-slop-mcp mcp auth login <name> --no-browser
 
 # Check status
 slop-mcp mcp auth status <name>
