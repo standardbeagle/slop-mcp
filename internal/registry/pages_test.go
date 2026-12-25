@@ -44,6 +44,12 @@ func TestLists_ReadToTheLastPage(t *testing.T) {
 	assert.Len(t, all[0].ResourceTemplates, 5)
 }
 
+func TestPromptInfos_SkipsANullArgument(t *testing.T) {
+	infos := promptInfos([]*mcp.Prompt{{Name: "p", Arguments: []*mcp.PromptArgument{nil, {Name: "a"}}}})
+	require.Len(t, infos, 1)
+	assert.Equal(t, []ArgumentInfo{{Name: "a"}}, infos[0].Arguments)
+}
+
 func TestEveryPage(t *testing.T) {
 	read := func(next map[string]string) (cursors []string) {
 		all, err := everyPage(func(cursor string) ([]*string, string, error) {

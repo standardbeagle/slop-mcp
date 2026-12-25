@@ -233,6 +233,7 @@ type mcpConnection struct {
 	session   *mcp.ClientSession
 	transport mcp.Transport
 	config    config.MCPConfig
+	stamp     string        // the executable as it was when the server was started
 	stderr    *stderrTail   // nil unless the server is a subprocess
 	ended     chan struct{} // closed once the session is over, whoever ended it
 	calls     callSet
@@ -280,6 +281,7 @@ type Registry struct {
 	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
 	pingTimeout       time.Duration             // DefaultHealthCheckTimeout, shorter in tests
 	headerWait        time.Duration             // defaultHeaderWait, shorter in tests
+	toolSettle        time.Duration             // defaultToolSettle, shorter in tests
 	backoff           func(int) time.Duration   // calculateBackoff, controlled by tests
 }
 
@@ -291,6 +293,7 @@ func newRegistry(r *Registry) *Registry {
 	r.failed = make(map[*mcpConnection]string)
 	r.pingTimeout = DefaultHealthCheckTimeout
 	r.headerWait = defaultHeaderWait
+	r.toolSettle = defaultToolSettle
 	r.backoff = calculateBackoff
 	return r
 }
@@ -664,7 +667,7 @@ func (r *Registry) updateCache(mcpName string) {
 
 	entry := &cache.CacheEntry{
 		ConfigHash:    cache.ConfigHash(cfg),
-		CommandStamp:  cache.CommandStamp(cfg),
+		CommandStamp:  conn.stamp,
 		ServerName:    serverName,
 		ServerVersion: serverVersion,
 		Tools:         cachedTools,
@@ -819,11 +822,18 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		return err
 	}
 
+	// Taken before the start: the server may be upgraded while this one runs, and
+	// its tools must not pass for those of the new version.
+	stamp := cache.CommandStamp(cfg)
+
 	// Create MCP client
+	var watch toolWatch
 	client := mcp.NewClient(&mcp.Implementation{
 		Name:    "slop-mcp",
 		Version: ClientVersion,
-	}, nil)
+	}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { watch.notify() },
+	})
 
 	// Create transport based on type
 	var transport mcp.Transport
@@ -895,6 +905,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	// no registry lock held during the network round-trip)
 	indexCtx, indexCancel := context.WithTimeout(ctx, timeout)
 	defer indexCancel()
+	watch.listing()
 	tools, indexErr := fetchTools(indexCtx, cfg.Name, session)
 	if indexErr != nil && (ctx.Err() != nil || keep && offersTools(session)) {
 		// Nothing lists the tools again once the MCP is connected, so this session
@@ -949,6 +960,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		session:   session,
 		transport: transport,
 		config:    cfg,
+		stamp:     stamp,
 		stderr:    stderr,
 	}
 	conn.watch()
@@ -959,6 +971,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		toolsIndexed: indexErr == nil,
 	}
 	r.mu.Unlock()
+	watch.installed(r.toolSettle, func() { r.refreshTools(cfg.Name, conn) })
 
 	if old != nil {
 		if cerr := old.close(r.closeWait); cerr != nil {
@@ -1772,6 +1785,9 @@ func promptInfos(prompts []*mcp.Prompt) []PromptInfo {
 	for _, prompt := range prompts {
 		info := PromptInfo{Name: prompt.Name, Description: prompt.Description}
 		for _, arg := range prompt.Arguments {
+			if arg == nil { // null in the server's answer
+				continue
+			}
 			info.Arguments = append(info.Arguments, ArgumentInfo{
 				Name:        arg.Name,
 				Description: arg.Description,
