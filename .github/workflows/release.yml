@@ -3,6 +3,14 @@ name: Release
 on:
   release:
     types: [published]
+  # Publishes one existing release to npm and runs nothing else. It lives
+  # here because npm's trusted publisher is bound to this file's name.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to publish to npm, e.g. v0.16.0'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -10,6 +18,7 @@ permissions:
 jobs:
   build:
     name: Build Go Binaries
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -121,49 +130,60 @@ jobs:
 
   publish-npm:
     name: Publish to npm
-    needs: build
+    needs: upload-release-assets
+    # On a release, only after its files are uploaded. On a manual run the jobs
+    # before this one are skipped, so the condition must not require them.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.upload-release-assets.result == 'success') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write
+      id-token: write  # npm trusted publishing: no token, provenance included
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
       - name: Only on GitHub's machines
         if: runner.environment != 'github-hosted'
         run: |
           echo "::error::A job that can publish runs on GitHub's machines only."
           exit 1
+      - name: Check the tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a release tag: $TAG"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
         with:
-          path: npm/binaries
-          merge-multiple: true
+          ref: refs/tags/${{ env.TAG }}
 
-      # download-artifact does not preserve unix permissions, so the Go
-      # binaries arrive as 0644. Restore the exec bit before publishing so the
-      # published tarball ships them executable (npm preserves file modes) —
-      # otherwise consumers with `ignore-scripts=true` (postinstall skipped)
-      # hit EACCES on spawn.
-      - name: Make binaries executable
-        run: chmod +x npm/binaries/slop-mcp-linux-* npm/binaries/slop-mcp-darwin-*
+      # The package ships the files of the GitHub release itself. They arrive as
+      # 0644. Restore the exec bit before publishing so the published tarball
+      # ships them executable (npm preserves file modes): otherwise consumers
+      # with `ignore-scripts=true` (postinstall skipped) hit EACCES on spawn.
+      - name: Take the binaries from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --pattern 'slop-mcp-*' --dir npm/binaries
+          for f in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64.exe windows-arm64.exe; do
+            test -s "npm/binaries/slop-mcp-$f"
+          done
+          chmod +x npm/binaries/slop-mcp-linux-* npm/binaries/slop-mcp-darwin-*
+          sha256sum npm/binaries/slop-mcp-*
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '26.15.1'  # trusted publishing needs Node 22.14+ and npm 11.5.1+
           registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
 
       - name: Prepare package
-        run: |
-          VERSION=${{ github.ref_name }}
-          VERSION=${VERSION#v}  # Remove 'v' prefix if present
-          cd npm
-          npm version $VERSION --no-git-tag-version
+        working-directory: npm
+        run: npm version "${TAG#v}" --no-git-tag-version
 
       - name: Publish to npm
-        run: |
-          cd npm
-          npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        working-directory: npm
+        run: npm publish --access public
