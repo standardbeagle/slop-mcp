@@ -61,6 +61,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: Only on GitHub's machines
+        if: runner.environment != 'github-hosted'
+        run: |
+          echo "::error::A job that can publish runs on GitHub's machines only."
+          exit 1
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -80,6 +85,11 @@ jobs:
       name: pypi
       url: https://pypi.org/p/slop-mcp
     steps:
+      - name: Only on GitHub's machines
+        if: runner.environment != 'github-hosted'
+        run: |
+          echo "::error::A job that can publish runs on GitHub's machines only."
+          exit 1
       - uses: actions/checkout@v4
 
       - name: Set up Python
@@ -110,6 +120,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: Only on GitHub's machines
+        if: runner.environment != 'github-hosted'
+        run: |
+          echo "::error::A job that can publish runs on GitHub's machines only."
+          exit 1
       - uses: actions/checkout@v4
 
       - name: Download all artifacts
