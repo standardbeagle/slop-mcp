@@ -2893,12 +2893,13 @@ func (r *Registry) MarkCachedForTesting(mcpName string) {
 	r.mu.Unlock()
 }
 
-// getValidToken retrieves a stored token and refreshes it if expired.
-// Returns the valid token or nil if unavailable/refresh failed.
-func (r *Registry) getValidToken(ctx context.Context, serverName string) *auth.MCPToken {
+// getValidToken retrieves the token stored for an MCP and refreshes it if expired.
+// It returns nil if there is none for the server at serverURL, or if the refresh
+// failed.
+func (r *Registry) getValidToken(ctx context.Context, serverName, serverURL string) *auth.MCPToken {
 	store := auth.NewTokenStore()
 	token, err := store.GetToken(serverName)
-	if err != nil || token == nil {
+	if err != nil || token == nil || !token.IsFor(serverURL) {
 		return nil
 	}
 
@@ -2913,12 +2914,12 @@ func (r *Registry) getValidToken(ctx context.Context, serverName string) *auth.M
 		return nil
 	}
 
-	return r.refreshStoredToken(ctx, store, token)
+	return r.refreshStoredToken(ctx, store, token, serverURL)
 }
 
 // refreshStoredToken renews an expired token that was just read from store and
 // saves the result. It returns nil if there is no usable token any more.
-func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStore, token *auth.MCPToken) *auth.MCPToken {
+func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStore, token *auth.MCPToken, serverURL string) *auth.MCPToken {
 	serverName := token.ServerName
 
 	// Take a cross-process lock around the re-check + refresh + save so two
@@ -2929,6 +2930,9 @@ func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStor
 		if fresh, ferr := store.GetToken(serverName); ferr == nil {
 			if fresh == nil {
 				return nil // logged out while we waited: a refresh would undo that
+			}
+			if !fresh.IsFor(serverURL) {
+				return nil // someone logged in to another server of that name
 			}
 			if !fresh.IsExpired() {
 				return fresh
@@ -2960,78 +2964,4 @@ func (r *Registry) refreshStoredToken(ctx context.Context, store *auth.TokenStor
 	}
 
 	return newToken
-}
-
-// headersTransport is an http.RoundTripper that adds custom headers to requests.
-type headersTransport struct {
-	base    http.RoundTripper
-	headers map[string]string
-}
-
-func (t *headersTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Clone request to avoid modifying original
-	r := req.Clone(req.Context())
-	for k, v := range t.headers {
-		r.Header.Set(k, v)
-	}
-	return t.base.RoundTrip(r)
-}
-
-// oauthTransport injects config headers plus a freshly-resolved OAuth Bearer
-// token on every request. Resolving per request (rather than baking the token
-// in at connect) means a token that expires mid-session is transparently
-// refreshed instead of 401ing until the connection is torn down.
-type oauthTransport struct {
-	base          http.RoundTripper
-	staticHeaders map[string]string
-	reg           *Registry
-	serverName    string
-}
-
-func (t *oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	r := req.Clone(req.Context())
-	for k, v := range t.staticHeaders {
-		r.Header.Set(k, v)
-	}
-	if token := t.reg.getValidToken(r.Context(), t.serverName); token != nil {
-		r.Header.Set("Authorization", "Bearer "+token.AccessToken)
-	}
-	return t.base.RoundTrip(r)
-}
-
-// buildHTTPClient creates an HTTP client with custom headers and/or OAuth token.
-// When the MCP has a stored OAuth token, the returned client refreshes the token
-// per request (see oauthTransport); otherwise it just applies static config
-// headers. Its requests go out through base.
-func (r *Registry) buildHTTPClient(cfg config.MCPConfig, base http.RoundTripper) *http.Client {
-	staticHeaders := make(map[string]string, len(cfg.Headers))
-	for k, v := range cfg.Headers {
-		staticHeaders[k] = v
-	}
-
-	// If this MCP has a stored OAuth token, use the refreshing transport so the
-	// Authorization header is re-resolved (and refreshed) on every request.
-	if store := auth.NewTokenStore(); store != nil {
-		if tok, _ := store.GetToken(cfg.Name); tok != nil {
-			return &http.Client{
-				Transport: &oauthTransport{
-					base:          base,
-					staticHeaders: staticHeaders,
-					reg:           r,
-					serverName:    cfg.Name,
-				},
-			}
-		}
-	}
-
-	// No OAuth: static headers only, or none.
-	if len(staticHeaders) == 0 {
-		return &http.Client{Transport: base}
-	}
-	return &http.Client{
-		Transport: &headersTransport{
-			base:    base,
-			headers: staticHeaders,
-		},
-	}
 }

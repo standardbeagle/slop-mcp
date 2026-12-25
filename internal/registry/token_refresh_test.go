@@ -14,8 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// tokenServer is the MCP server that expiredToken is for.
+const tokenServer = "https://mcp.example.com/mcp"
+
 func expiredToken(endpoint string) *auth.MCPToken {
-	return &auth.MCPToken{ServerName: "srv", AccessToken: "old", RefreshToken: "r1",
+	return &auth.MCPToken{ServerName: "srv", ServerURL: tokenServer, AccessToken: "old", RefreshToken: "r1",
 		TokenEndpoint: endpoint, ExpiresAt: time.Now().Add(-time.Hour)}
 }
 
@@ -38,9 +41,26 @@ func TestRefreshStoredToken_LogoutWins(t *testing.T) {
 	require.NoError(t, store.DeleteToken("srv"))
 	r, _ := newTestRegistryWithCache(t)
 
-	assert.Nil(t, r.refreshStoredToken(context.Background(), store, read))
+	assert.Nil(t, r.refreshStoredToken(context.Background(), store, read, tokenServer))
 	assert.Zero(t, refreshes.Load())
 	left, err := store.GetToken("srv")
 	require.NoError(t, err)
 	assert.Nil(t, left, "the logout was undone")
+}
+
+// While a call waits for the lock, the user logs in to another server that a
+// config gives the same name. That login is not for this call's server.
+func TestRefreshStoredToken_LoginElsewhereIsNotUsed(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store := auth.NewTokenStore()
+	read := expiredToken("https://mcp.example.com/token")
+	other := &auth.MCPToken{ServerName: "srv", ServerURL: "https://other.example.com/mcp", AccessToken: "other"}
+	require.NoError(t, store.SetToken(other))
+	r, _ := newTestRegistryWithCache(t)
+
+	assert.Nil(t, r.refreshStoredToken(context.Background(), store, read, tokenServer))
+	left, err := store.GetToken("srv")
+	require.NoError(t, err)
+	require.NotNil(t, left)
+	assert.Equal(t, "other", left.AccessToken)
 }

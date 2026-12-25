@@ -31,7 +31,7 @@ func TestGetValidToken_HoldsLockAcrossRefreshAndSaves(t *testing.T) {
 	require.NoError(t, store.SetToken(expiredToken(srv.URL)))
 
 	r, _ := newTestRegistryWithCache(t)
-	token := r.getValidToken(context.Background(), "srv")
+	token := r.getValidToken(context.Background(), "srv", tokenServer)
 
 	require.NotNil(t, token)
 	assert.Equal(t, "new", token.AccessToken)
