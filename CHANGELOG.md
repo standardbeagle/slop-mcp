@@ -12,25 +12,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An upgraded server's tools are found again.** The tool cache was keyed on a server's configuration only, so replacing its binary in place left `search_tools`, `get_metadata` and the `execute_tool` preflight answering from the old version's list (agnt 0.18 served as 0.15.1's 22 tools, for months). Entries now also record the executable's resolved path, size and modification time; a mismatch relists the server in the background at startup, serving the old list until the new one arrives (and keeping it if the server cannot start there). Entries from earlier versions are refreshed once. Servers behind a wrapper (`npx`, `uv`) are stamped by the wrapper, so use `dynamic` for one that upgrades itself.
 - **One slow server no longer holds up the others at startup.** Servers without a cached list connect four at a time instead of one after another.
 - **An `sse` server stays usable after it connects.** Its event stream was closed as soon as the connect returned, so it listed its tools and failed the first call.
-- **A lost connection comes back on the next call.** After a server restarted or crashed, calls failed for 30 seconds and its tools disappeared from `search_tools`. No call is ever sent twice.
+- **A lost connection comes back on the next call.** After a server restarted or crashed, calls failed for 30 seconds and its tools disappeared from `search_tools`. A call whose connection was lost is not sent again.
 - **A hung or busy server no longer blocks the rest.** `get_metadata` asks only the server you name and gives each one 10 seconds. A connect, a disconnect or a shutdown no longer waits without limit for a server that does not answer. A server that is working on a long call is not closed because it misses a health check.
-- **Calls go on during a background reconnect**, and a call given up while a server starts is not counted as that server's failure.
+- **Calls go on during a background reconnect**, unless an attempt failed in the last 30 seconds, and a call given up while a server starts is not counted as that server's failure.
 - **A config that does not connect leaves the working server alone.** Registering over a name in use replaced the old connection first.
 - **What a server printed is part of its error.** The last 2 KB of its stderr are shown when it fails to start or crashes, with known secrets masked.
-- **Config errors name the file, the MCP and the fix**, and every config in the documentation is one that slop-mcp accepts.
-- **Login works with more servers.** OAuth metadata is also looked for at the server's origin, the sign-in URL is always printed, and a token that lives five minutes or less is used instead of being refreshed on every call.
+- **Config errors name the file and the MCP, and most name the fix**; a syntax error names the line. Every config in the READMEs and on the documentation site is one that slop-mcp accepts.
+- **Login works with more servers.** OAuth metadata is also looked for at the server's origin, the sign-in URL is always printed, and a token that lives five minutes or less is used instead of being refreshed on every call, and a sign-in address with a query of its own works.
 - **Several slop-mcp processes keep each other's changes** to the tool cache, the logins and the config files.
-- **`mcp add` takes a command that has options of its own**, also after `--`.
+- **`mcp add NAME -- COMMAND ...` passes on the command's own options.** The `--` itself was saved as the command. Without it, options that slop-mcp has too, such as `-p`, are still read as slop-mcp's.
 - **Importing from Claude Desktop or Claude Code leaves out slop-mcp itself**, whatever name it has there.
-- **A CLI tool's timeout ends the processes it started too**, and running tools end when slop-mcp stops.
+- **A CLI tool's timeout ends the processes it started too** (Linux and macOS), and running tools end when slop-mcp stops.
 - **A second `monitor` takes no messages from the first.**
 - **A script's 30 seconds start when it runs**, not while it waits for another script, and the wait can be cancelled.
 - **A server's own error no longer ends its session.** An error that mentions EOF or a refused connection, for example of the server's database, was taken for a lost connection. The server's text is now always passed on, "tool not found" is reported only for a tool the server did not list, and a server that does not know the ping method passes its health checks.
 - **All tools of a server with a long list are found.** Only the first page of its tools, prompts, resources and resource templates was read. Cached lists from earlier versions are read again once.
-- **A server that changes its tools while it runs is listed again.** The old list stayed until the next reconnect.
+- **A server that announces a change of its tools is listed again.** The old list stayed until the next reconnect.
 - **A login is used only for the server it was made for.** Logins were found by the MCP's name alone. The address counts too now, and neither a login nor configured headers follow a redirect to another origin. After changing an MCP's `url`, log in again; if a server redirects, configure the address it redirects to.
-- **A login the server refuses is renewed.** That includes one revoked early and one that came without an expiry; both failed every call until a new login and a reconnect.
+- **A login the server refuses is renewed.** That includes one revoked early and one that came without an expiry; both failed every call until a new login and a reconnect. It needs a login that came with a refresh token.
 - **An MCP that needs a login says how to get one, and notices it.** After `slop-mcp mcp auth login` in a terminal the next call connects, without `manage_mcps reconnect`.
+- **Only a server's own refusal asks for a login.** A "401" in a port or a path of a failed connect did too.
+- **A null among a prompt's arguments no longer ends slop-mcp.**
 - **`mcp status` and `mcp metadata` work with a server that wants a bearer token.** They send the one in `SLOP_MCP_HTTP_TOKEN`.
 
 ### Removed
