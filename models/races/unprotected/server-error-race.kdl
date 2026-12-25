@@ -1,0 +1,70 @@
+// The variant without the protection: an error that reads like a lost connection ends the session, also when
+// the server sent it. `statewalk check` must report the invariant below as broken; see ../server-error-race.kdl.
+model "unprotected-server-error-race"
+fixture "one-connected-server"
+
+actor "slop" role="slop"
+
+machine "Server" {
+    state "Up" initial=#true terminal=#true observe="answers"
+    state "Gone" terminal=#true observe="refuses connections"
+    instance "s"
+
+    action "stop" environment=#true description="exits between calls" {
+        move from="Up" to="Gone"
+        roles "slop"
+        requires "c in (Idle, Answered)" bound=#true
+    }
+    action "crash" environment=#true description="exits in a call" {
+        move from="Up" to="Gone"
+        roles "slop"
+        requires "c is Sent" bound=#true
+        effect instance="c" from="Sent" to="Lost"
+        effect instance="m" from="Connected" to="Dropped"
+    }
+}
+
+machine "Session" {
+    state "Connected" initial=#true terminal=#true observe="calls go to it"
+    state "Dropped" terminal=#true observe="the next call connects anew"
+    instance "m"
+}
+
+machine "Call" {
+    state "Idle" initial=#true terminal=#true observe="has not been made"
+    state "Sent" observe="the server is working on it"
+    state "Answered" terminal=#true observe="the caller has the server's error"
+    state "Lost" terminal=#true observe="the caller knows that the connection was lost"
+    instance "c"
+
+    action "send" environment=#true description="reaches the server" {
+        move from="Idle" to="Sent"
+        roles "slop"
+        requires "s is Up and m is Connected" bound=#true
+    }
+    action "again" environment=#true description="another call reaches the server" {
+        move from="Answered" to="Sent"
+        roles "slop"
+        requires "s is Up and m is Connected" bound=#true
+    }
+    action "error" environment=#true description="is answered with an error that reads like a lost connection" {
+        move from="Sent" to="Answered"
+        roles "slop"
+        requires "s is Up" bound=#true
+        effect instance="m" from="Connected" to="Dropped"
+    }
+    action "refused" environment=#true description="finds the server gone" {
+        move from="Idle" to="Lost"
+        roles "slop"
+        requires "s is Gone and m is Connected" bound=#true
+        effect instance="m" from="Connected" to="Dropped"
+    }
+    action "refused-again" environment=#true description="another call finds the server gone" {
+        move from="Answered" to="Lost"
+        roles "slop"
+        requires "s is Gone and m is Connected" bound=#true
+        effect instance="m" from="Connected" to="Dropped"
+    }
+}
+
+invariant "a-server-that-answers-keeps-its-session" "s is Gone or m is Connected"
