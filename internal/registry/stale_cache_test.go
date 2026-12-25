@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(1)
 	case "drive-lost-session":
-		driveLostSession()
+		driveModel(newLostSession)
 		os.Exit(0)
 	}
 	d, _ := time.ParseDuration(os.Getenv("SLOP_TEST_MCP_DELAY"))
