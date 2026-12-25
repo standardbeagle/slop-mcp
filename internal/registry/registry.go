@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1356,6 +1354,9 @@ func (r *Registry) healthCheckOne(ctx context.Context, name string) HealthCheckR
 	start := time.Now()
 	err := conn.session.Ping(pingCtx, &mcp.PingParams{})
 	elapsed := time.Since(start)
+	if serverAnswer(err) != nil {
+		err = nil // it may not know the method, but it is there
+	}
 
 	result.ResponseTime = elapsed.String()
 
@@ -1898,24 +1899,23 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 		conn.calls.gotAnswer()
 		return result, nil
 	}
+	if answer := serverAnswer(err); answer != nil {
+		conn.calls.gotAnswer()
+		return nil, r.callError(mcpName, toolName, answer)
+	}
 	if ctx.Err() == nil && errors.Is(context.Cause(callCtx), errDisconnected) {
 		return nil, fmt.Errorf("MCP %s: %w before tool '%s' answered", mcpName, errDisconnected, toolName)
 	}
 	// Transport death (crashed subprocess, dropped socket, expired session): drop
 	// the dead session so the next call reconnects instead of hitting the same
-	// corpse. Check this first -- a dead connection can surface an
-	// "unknown"/"not found" message that would otherwise be misread as
-	// tool-not-found.
+	// corpse.
 	if isConnectionError(err) {
 		if !r.markConnectionFailed(ctx, mcpName, conn, err) {
 			conn.closeFailed(ctx) // another call noticed first; its stderr is wanted here too
 		}
 		return nil, conn.stderr.explain(fmt.Errorf("MCP %s connection lost calling tool '%s': %w", mcpName, toolName, err))
 	}
-	if isAnswer(err) {
-		conn.calls.gotAnswer()
-	}
-	return nil, r.callError(mcpName, toolName, err)
+	return nil, fmt.Errorf("error calling tool '%s' on '%s': %w", toolName, mcpName, err)
 }
 
 // connectionFor returns the live connection of an MCP, connecting it if needed.
@@ -1967,58 +1967,37 @@ func (r *Registry) HasLiveSession(name string) bool {
 	return true
 }
 
-// callError describes a failed call on a live connection.
-func (r *Registry) callError(mcpName, toolName string, err error) error {
-	// Check for tool not found errors
-	if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "unknown") {
-		availableTools := r.loadIndex().ListForMCP(mcpName)
+// callError describes the error a server answered a call with.
+func (r *Registry) callError(mcpName, toolName string, answer *jsonrpc.Error) error {
+	if availableTools := r.loadIndex().ListForMCP(mcpName); deniesTool(answer, toolName, availableTools) {
 		return &ToolNotFoundError{
 			MCPName:        mcpName,
 			ToolName:       toolName,
 			AvailableTools: availableTools,
 			SimilarTools:   findSimilarTools(toolName, availableTools),
+			ServerError:    answer.Message,
 		}
 	}
 	// Check for protocol/validation errors
-	if protocolErr := parseProtocolError(mcpName, toolName, err); protocolErr != nil {
+	if protocolErr := parseProtocolError(mcpName, toolName, answer); protocolErr != nil {
 		return protocolErr
 	}
-	return fmt.Errorf("error calling tool '%s' on '%s': %w", toolName, mcpName, err)
+	return fmt.Errorf("error calling tool '%s' on '%s': %w", toolName, mcpName, answer)
 }
 
-// isConnectionError reports whether err indicates the MCP transport/session is
-// dead (crashed subprocess, dropped socket, closed pipe) as opposed to a
-// tool-level or parameter error. Used to demote a StateConnected MCP so it can
-// be reconnected instead of returning transport errors forever.
-func isConnectionError(err error) bool {
-	if err == nil {
+// deniesTool tells whether a server's error says that it does not have the tool.
+// There is no code for that. What a tool did not find is not the tool, so the
+// error has to name it, and the server must not have listed it.
+func deniesTool(answer *jsonrpc.Error, toolName string, listed []string) bool {
+	if len(listed) == 0 || slices.Contains(listed, toolName) {
 		return false
 	}
-	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) ||
-		errors.Is(err, mcp.ErrSessionMissing) || errors.Is(err, mcp.ErrConnectionClosed) {
+	if answer.Code == jsonrpc.CodeMethodNotFound {
 		return true
 	}
-	s := strings.ToLower(err.Error())
-	for _, sig := range []string{
-		"eof",
-		"broken pipe",
-		"connection reset",
-		"connection refused",
-		"connection closed",
-		"session closed",
-		"transport closed",
-		"use of closed",
-		"closed network connection",
-		"server closed",
-		"process exited",
-		"signal: killed",
-		"file already closed",
-	} {
-		if strings.Contains(s, sig) {
-			return true
-		}
-	}
-	return false
+	message := strings.ToLower(answer.Message)
+	return strings.Contains(answer.Message, toolName) &&
+		(strings.Contains(message, "not found") || strings.Contains(message, "unknown"))
 }
 
 // markConnectionFailed demotes an MCP to StateError after its connection conn
@@ -2422,11 +2401,15 @@ type ToolNotFoundError struct {
 	ToolName       string
 	AvailableTools []string
 	SimilarTools   []string // tools with similar names
+	ServerError    string   // what the server said
 }
 
 func (e *ToolNotFoundError) Error() string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Tool '%s' not found on MCP '%s'\n\n", e.ToolName, e.MCPName))
+	if e.ServerError != "" {
+		sb.WriteString(fmt.Sprintf("The server says: %s\n\n", e.ServerError))
+	}
 
 	// Show similar tools first (most helpful)
 	if len(e.SimilarTools) > 0 {
@@ -2583,7 +2566,8 @@ func (e *MCPProtocolError) Error() string {
 	// Provide a human-readable interpretation
 	if e.ErrorCode == "invalid_type" && strings.Contains(e.Path, "arguments") {
 		sb.WriteString("Issue: Tool arguments have incorrect type\n")
-	} else if e.OriginalError != "" {
+	}
+	if e.OriginalError != "" {
 		sb.WriteString(fmt.Sprintf("Details: %s\n", e.OriginalError))
 	}
 
@@ -2598,6 +2582,10 @@ func (e *MCPProtocolError) Error() string {
 // Returns nil if the error doesn't match known patterns.
 func parseProtocolError(mcpName, toolName string, err error) *MCPProtocolError {
 	errStr := err.Error()
+	var code int64 // not part of the text
+	if rpcErr := (*jsonrpc.Error)(nil); errors.As(err, &rpcErr) {
+		code = rpcErr.Code
+	}
 
 	// Detect Zod-style validation errors (common in TypeScript MCPs)
 	// Format: [{"expected":"record","code":"invalid_type","path":["params","arguments"],"message":"..."}]
@@ -2624,7 +2612,7 @@ func parseProtocolError(mcpName, toolName string, err error) *MCPProtocolError {
 	}
 
 	// Detect JSON-RPC error format
-	if strings.Contains(errStr, "Invalid params") || strings.Contains(errStr, "-32602") {
+	if code == jsonrpc.CodeInvalidParams || strings.Contains(errStr, "Invalid params") || strings.Contains(errStr, "-32602") {
 		return &MCPProtocolError{
 			MCPName:       mcpName,
 			ToolName:      toolName,
@@ -2635,7 +2623,7 @@ func parseProtocolError(mcpName, toolName string, err error) *MCPProtocolError {
 	}
 
 	// Detect method not found
-	if strings.Contains(errStr, "Method not found") || strings.Contains(errStr, "-32601") {
+	if code == jsonrpc.CodeMethodNotFound || strings.Contains(errStr, "Method not found") || strings.Contains(errStr, "-32601") {
 		return &MCPProtocolError{
 			MCPName:       mcpName,
 			ToolName:      toolName,

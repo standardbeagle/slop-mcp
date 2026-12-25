@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -13,7 +14,8 @@ import (
 )
 
 // connectInMemory installs a live session to server under name. While hang is
-// open, the server does not answer tools/list; closing it lets it answer.
+// open, the server does not answer tools/list; closing it lets it answer. A call
+// of the tool "broken" fails on the way, like one on a dead connection.
 func connectInMemory(t *testing.T, r *Registry, name string, server *mcp.Server, hang <-chan struct{}) {
 	t.Helper()
 	if hang != nil {
@@ -30,7 +32,16 @@ func connectInMemory(t *testing.T, r *Registry, name string, server *mcp.Server,
 	serverSession, err := server.Connect(context.Background(), serverEnd, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = serverSession.Close() })
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(context.Background(), clientEnd, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.GetParams().(*mcp.CallToolParams); ok && call.Name == "broken" {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return next(ctx, method, req)
+		}
+	})
+	session, err := client.Connect(context.Background(), clientEnd, nil)
 	require.NoError(t, err)
 
 	cfg := config.MCPConfig{Name: name, Type: "stdio", Command: "x"}
