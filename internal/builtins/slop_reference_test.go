@@ -1,6 +1,7 @@
 package builtins
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -205,36 +206,41 @@ func TestSlopReferenceComplete(t *testing.T) {
 	}
 }
 
-// Agents copy these examples, so each one that takes a function must run and
-// give the result written behind it.
-func TestSlopReference_FunctionExamplesRun(t *testing.T) {
+// Agents copy these examples, so each one with a result behind it must run and
+// give that result.
+func TestSlopReference_ExamplesGiveTheirResult(t *testing.T) {
+	varies := map[string]bool{"generator": true, "time": true, "env": true}
 	ran := 0
 	for _, fn := range SlopReference {
-		if !strings.Contains(fn.Signature, "fn") && fn.Name != "join" {
+		call, result, ok := strings.Cut(fn.Example, " # ")
+		if !ok || varies[fn.Category] || strings.HasPrefix(result, "~") || strings.HasSuffix(result, "...") {
 			continue
+		}
+		if fn.Returns == "set" { // a set has no order
+			call, result = "sorted(list("+call+"))", "sorted(list("+result+"))"
 		}
 		ran++
 		t.Run(fn.Name, func(t *testing.T) {
 			rt := NewRuntime()
 			defer rt.Close()
-			got, err := rt.Execute(fn.Example)
+			got, err := rt.Execute(call)
 			if err != nil {
-				t.Fatalf("%s: %v", fn.Example, err)
-			}
-			_, result, ok := strings.Cut(fn.Example, " # ")
-			if !ok {
-				return
+				t.Fatalf("%s: %v", call, err)
 			}
 			want, err := rt.Execute(result)
 			if err != nil {
 				t.Fatalf("result %s: %v", result, err)
 			}
-			if got.String() != want.String() {
+			if _, isMap := want.(*slop.MapValue); isMap {
+				if !reflect.DeepEqual(slop.ValueToGo(got), slop.ValueToGo(want)) {
+					t.Errorf("%s gives %v", fn.Example, slop.ValueToGo(got))
+				}
+			} else if got.String() != want.String() {
 				t.Errorf("%s gives %s", fn.Example, got)
 			}
 		})
 	}
-	if ran < 10 {
+	if ran < 100 {
 		t.Errorf("only %d examples ran", ran)
 	}
 }

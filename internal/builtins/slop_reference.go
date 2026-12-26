@@ -61,8 +61,6 @@ var SlopReference = []SlopFunction{
 	{Name: "contains", Category: "string", Signature: "contains(s, sub)", Description: "Checks if string contains substring", Example: `contains("hello", "ell") # true`, Returns: "bool"},
 	{Name: "startswith", Category: "string", Signature: "startswith(s, prefix)", Description: "Checks if string starts with prefix", Example: `startswith("hello", "he") # true`, Returns: "bool"},
 	{Name: "endswith", Category: "string", Signature: "endswith(s, suffix)", Description: "Checks if string ends with suffix", Example: `endswith("hello", "lo") # true`, Returns: "bool"},
-	{Name: "find", Category: "string", Signature: "find(s, sub)", Description: "Returns index of substring or -1", Example: `find("hello", "l") # 2`, Returns: "int"},
-	{Name: "index", Category: "string", Signature: "index(s, sub)", Description: "Returns index of substring (errors if not found)", Example: `index("hello", "l") # 2`, Returns: "int"},
 	{Name: "count", Category: "string", Signature: "count(s, sub)", Description: "Counts occurrences of substring", Example: `count("hello", "l") # 2`, Returns: "int"},
 	{Name: "repeat", Category: "string", Signature: "repeat(s, n)", Description: "Repeats string n times", Example: `repeat("ab", 3) # "ababab"`, Returns: "string"},
 	{Name: "pad_left", Category: "string", Signature: "pad_left(s, width, char)", Description: "Pads string on left", Example: `pad_left("5", 3, "0") # "005"`, Returns: "string"},
@@ -72,7 +70,6 @@ var SlopReference = []SlopFunction{
 	{Name: "chr", Category: "string", Signature: "chr(n)", Description: "Returns character for Unicode code point", Example: `chr(65) # "A"`, Returns: "string"},
 	{Name: "ord", Category: "string", Signature: "ord(c)", Description: "Returns Unicode code point for character", Example: `ord("A") # 65`, Returns: "int"},
 	{Name: "format", Category: "string", Signature: "format(template, ...args)", Description: "Formats string with placeholders", Example: `format("Hello {}", "World") # "Hello World"`, Returns: "string"},
-	{Name: "partition", Category: "string", Signature: "partition(s, sep)", Description: "Splits into (before, sep, after)", Example: `partition("a:b:c", ":") # ["a", ":", "b:c"]`, Returns: "list"},
 
 	// String validation
 	{Name: "isalpha", Category: "string", Signature: "isalpha(s)", Description: "Checks if all chars are alphabetic", Example: `isalpha("abc") # true`, Returns: "bool", Tags: []string{"validation"}},
@@ -96,22 +93,25 @@ var SlopReference = []SlopFunction{
 	{Name: "last", Category: "list", Signature: "last(list)", Description: "Returns last element", Example: `last([1, 2, 3]) # 3`, Returns: "any"},
 	{Name: "nth", Category: "list", Signature: "nth(list, n)", Description: "Returns nth element (0-indexed)", Example: `nth([1, 2, 3], 1) # 2`, Returns: "any"},
 	{Name: "slice", Category: "list", Signature: "slice(list, start, end)", Description: "Returns sublist", Example: `slice([1, 2, 3, 4], 1, 3) # [2, 3]`, Returns: "list"},
-	{Name: "take", Category: "list", Signature: "take(list, n)", Description: "Returns first n elements", Example: `take([1, 2, 3], 2) # [1, 2]`, Returns: "list"},
-	{Name: "drop", Category: "list", Signature: "drop(list, n)", Description: "Returns list without first n elements", Example: `drop([1, 2, 3], 1) # [2, 3]`, Returns: "list"},
+	{Name: "take", Category: "list", Signature: "take(n, list)", Description: "Returns first n elements; in a pipe use slice(0, n)", Example: `take(2, [1, 2, 3]) # [1, 2]`, Returns: "list"},
+	{Name: "drop", Category: "list", Signature: "drop(n, list)", Description: "Returns list without first n elements", Example: `drop(1, [1, 2, 3]) # [2, 3]`, Returns: "list"},
 	{Name: "take_while", Category: "list", Signature: "take_while(list, fn)", Description: "Takes while predicate is true", Example: `take_while([1, 2, 3], (x) -> x < 3) # [1, 2]`, Returns: "list"},
 	{Name: "drop_while", Category: "list", Signature: "drop_while(list, fn)", Description: "Drops while predicate is true", Example: `drop_while([1, 2, 3], (x) -> x < 2) # [2, 3]`, Returns: "list"},
-	{Name: "chunk", Category: "list", Signature: "chunk(list, size)", Description: "Splits into chunks of size", Example: `chunk([1, 2, 3, 4], 2) # [[1, 2], [3, 4]]`, Returns: "list"},
-	{Name: "window", Category: "list", Signature: "window(list, size)", Description: "Returns sliding windows", Example: `window([1, 2, 3], 2) # [[1, 2], [2, 3]]`, Returns: "list"},
+	{Name: "chunk", Category: "list", Signature: "chunk(size, list)", Description: "Splits into chunks of size", Example: `chunk(2, [1, 2, 3, 4]) # [[1, 2], [3, 4]]`, Returns: "list"},
+	{Name: "window", Category: "list", Signature: "window(size, list)", Description: "Returns sliding windows", Example: `window(2, [1, 2, 3]) # [[1, 2], [2, 3]]`, Returns: "list"},
 	{Name: "flatten", Category: "list", Signature: "flatten(list)", Description: "Flattens nested lists", Example: `flatten([[1, 2], [3]]) # [1, 2, 3]`, Returns: "list"},
 	{Name: "unique", Category: "list", Signature: "unique(list)", Description: "Returns list with duplicates removed", Example: `unique([1, 2, 1]) # [1, 2]`, Returns: "list"},
-	{Name: "dedup", Category: "list", Signature: "dedup(list)", Description: "Removes consecutive duplicates", Example: `dedup([1, 1, 2, 2, 1]) # [1, 2, 1]`, Returns: "list"},
+	{Name: "dedup", Category: "list", Signature: "dedup(list)", Description: "Returns list with duplicates removed, like unique", Example: `dedup([1, 1, 2, 2, 1]) # [1, 2]`, Returns: "list"},
 	{Name: "compact", Category: "list", Signature: "compact(list)", Description: "Removes none values", Example: `compact([1, none, 2]) # [1, 2]`, Returns: "list"},
 	{Name: "zip", Category: "list", Signature: "zip(list1, list2)", Description: "Pairs elements from two lists", Example: `zip([1, 2], ["a", "b"]) # [[1, "a"], [2, "b"]]`, Returns: "list"},
 	{Name: "zip_with", Category: "list", Signature: "zip_with(list1, list2, fn)", Description: "Zips with custom function", Example: `zip_with([1, 2], [3, 4], (a, b) -> a + b) # [4, 6]`, Returns: "list"},
 	{Name: "enumerate", Category: "list", Signature: "enumerate(list)", Description: "Returns (index, value) pairs", Example: `enumerate(["a", "b"]) # [[0, "a"], [1, "b"]]`, Returns: "list"},
 	{Name: "interleave", Category: "list", Signature: "interleave(list1, list2)", Description: "Interleaves two lists", Example: `interleave([1, 3], [2, 4]) # [1, 2, 3, 4]`, Returns: "list"},
-	{Name: "range", Category: "list", Signature: "range(start, end, step)", Description: "Generates number sequence", Example: `range(0, 5) # [0, 1, 2, 3, 4]`, Returns: "list"},
+	{Name: "range", Category: "list", Signature: "range(start, end, step)", Description: "Generates number sequence for a loop; list(range(...)) makes a list", Example: `list(range(0, 5)) # [0, 1, 2, 3, 4]`, Returns: "iterator"},
+	{Name: "find", Category: "list", Signature: "find(list, fn)", Description: "Returns first element where predicate is true, or none; for the position of text in a string use s.find(sub)", Example: `find([1, 2, 3], (x) -> x > 1) # 2`, Returns: "any"},
 	{Name: "find_index", Category: "list", Signature: "find_index(list, fn)", Description: "Returns index where predicate is true", Example: `find_index([1, 2, 3], (x) -> x > 1) # 1`, Returns: "int"},
+	{Name: "index", Category: "list", Signature: "index(list, item)", Description: "Returns index of item (errors if not found)", Example: `index(["a", "b"], "b") # 1`, Returns: "int"},
+	{Name: "partition", Category: "list", Signature: "partition(list, fn)", Description: "Splits into [elements where predicate is true, the others]", Example: `partition([1, 2, 3, 4], (x) -> x > 2) # [[3, 4], [1, 2]]`, Returns: "list"},
 
 	// Higher-order functions
 	{Name: "map", Category: "functional", Signature: "map(list, fn)", Description: "Applies function to each element", Example: `map([1, 2], (x) -> x * 2) # [2, 4]`, Returns: "list"},
@@ -183,7 +183,6 @@ var SlopReference = []SlopFunction{
 	{Name: "regex_test", Category: "regex", Signature: "regex_test(pattern, s)", Description: "Tests if pattern matches", Example: `regex_test("\\d+", "abc123") # true`, Returns: "bool"},
 	{Name: "regex_replace", Category: "regex", Signature: "regex_replace(pattern, s, repl)", Description: "Replaces matches", Example: `regex_replace("\\d", "a1b2", "X") # "aXbX"`, Returns: "string"},
 	{Name: "regex_split", Category: "regex", Signature: "regex_split(pattern, s)", Description: "Splits by pattern", Example: `regex_split("\\s+", "a b  c") # ["a", "b", "c"]`, Returns: "list"},
-	{Name: "match", Category: "regex", Signature: "match(pattern, s)", Description: "Alias for regex_match", Example: `match("\\d+", "abc123")`, Returns: "string"},
 
 	// Date/Time functions
 	{Name: "now", Category: "time", Signature: "now()", Description: "Returns current timestamp", Example: `now()`, Returns: "string"},
@@ -196,7 +195,7 @@ var SlopReference = []SlopFunction{
 	// Encoding functions
 	{Name: "base64_encode", Category: "encoding", Signature: "base64_encode(s)", Description: "Encodes to base64", Example: `base64_encode("hello") # "aGVsbG8="`, Returns: "string"},
 	{Name: "base64_decode", Category: "encoding", Signature: "base64_decode(s)", Description: "Decodes from base64", Example: `base64_decode("aGVsbG8=") # "hello"`, Returns: "string"},
-	{Name: "url_encode", Category: "encoding", Signature: "url_encode(s)", Description: "URL encodes string", Example: `url_encode("a b") # "a%20b"`, Returns: "string"},
+	{Name: "url_encode", Category: "encoding", Signature: "url_encode(s)", Description: "URL encodes string", Example: `url_encode("a b") # "a+b"`, Returns: "string"},
 	{Name: "url_decode", Category: "encoding", Signature: "url_decode(s)", Description: "URL decodes string", Example: `url_decode("a%20b") # "a b"`, Returns: "string"},
 	{Name: "html_escape", Category: "encoding", Signature: "html_escape(s)", Description: "Escapes HTML entities", Example: `html_escape("<div>") # "&lt;div&gt;"`, Returns: "string"},
 	{Name: "html_unescape", Category: "encoding", Signature: "html_unescape(s)", Description: "Unescapes HTML entities", Example: `html_unescape("&lt;") # "<"`, Returns: "string"},
@@ -210,7 +209,7 @@ var SlopReference = []SlopFunction{
 	// Validation functions
 	{Name: "validate_email", Category: "validation", Signature: "validate_email(s)", Description: "Validates email format", Example: `validate_email("a@b.com") # true`, Returns: "bool"},
 	{Name: "validate_url", Category: "validation", Signature: "validate_url(s)", Description: "Validates URL format", Example: `validate_url("https://example.com") # true`, Returns: "bool"},
-	{Name: "validate_uuid", Category: "validation", Signature: "validate_uuid(s)", Description: "Validates UUID format", Example: `validate_uuid("550e8400-...") # true`, Returns: "bool"},
+	{Name: "validate_uuid", Category: "validation", Signature: "validate_uuid(s)", Description: "Validates UUID format", Example: `validate_uuid("550e8400-e29b-41d4-a716-446655440000") # true`, Returns: "bool"},
 	{Name: "validate_json", Category: "validation", Signature: "validate_json(s)", Description: "Validates JSON syntax", Example: `validate_json('{"a":1}') # true`, Returns: "bool"},
 	{Name: "uuid", Category: "validation", Signature: "uuid()", Description: "Generates UUID v4", Example: `uuid()`, Returns: "string"},
 
