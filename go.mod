@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/modelcontextprotocol/go-sdk v1.6.1
 	github.com/sblinch/kdl-go v0.0.0-20251203232544-981d4ecc17c3
-	github.com/standardbeagle/slop v0.3.0
+	github.com/standardbeagle/slop v0.4.0
 	github.com/stretchr/testify v1.9.0
 	golang.org/x/oauth2 v0.35.0
 	golang.org/x/sys v0.41.0

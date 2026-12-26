@@ -375,12 +375,9 @@ func (s *Server) handleRunSlop(
 		script = string(data)
 	}
 
-	// Hold the process-wide SLOP construct+execute lock across BOTH runtime
-	// construction and execution (see builtins.slopExecMu): slop v0.3.0's
-	// pipeline caller is a package global rebound at every construction, so
-	// concurrent runtimes would race and misroute callbacks. Released exactly
-	// once by executeSlopWithContext's worker when execution truly ends (which,
-	// on timeout, may be after this handler has already returned).
+	// One script runs at a time (see builtins.slopExecMu). The lock is released
+	// exactly once by executeSlopWithContext's worker when execution truly ends
+	// (which, on timeout, may be after this handler has already returned).
 	execCtx, cancel, relOnce, err := beginSlopExec(ctx)
 	if err != nil {
 		return nil, RunSlopOutput{}, err

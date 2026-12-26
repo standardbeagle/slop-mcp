@@ -150,8 +150,7 @@ func (r *Registry) failedConnections(name string) []*mcpConnection {
 // started: the SDK cannot cancel a call while the server does not read its input.
 func (c *mcpConnection) kill() {
 	if command, ok := c.transport.(*mcp.CommandTransport); ok && command.Command.Process != nil {
-		_ = command.Command.Process.Kill()
-		killGroup(command.Command)
+		killServer(command.Command)
 	}
 }
 

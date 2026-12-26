@@ -12,7 +12,9 @@ import (
 
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
 	"github.com/standardbeagle/slop-mcp/internal/config"
+	"github.com/standardbeagle/slop-mcp/internal/logging"
 	"github.com/standardbeagle/slop-mcp/internal/recipes"
+	"github.com/standardbeagle/slop-mcp/internal/server"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
@@ -89,25 +91,10 @@ func cmdMonitor(args []string) {
 	// Register monitor-specific built-ins
 	registerMonitorBuiltins(rt)
 
-	// Connect all configured MCPs
-	for _, mcpCfg := range cfg.MCPs {
-		transportType := mcpCfg.Type
-		if transportType == "stdio" {
-			transportType = "command"
-		}
-		slopCfg := slop.MCPConfig{
-			Name:    mcpCfg.Name,
-			Type:    transportType,
-			Command: mcpCfg.Command,
-			Args:    mcpCfg.Args,
-			Env:     mapToSlice(mcpCfg.Env),
-			URL:     mcpCfg.URL,
-			Headers: mcpCfg.Headers,
-		}
-		if err := rt.ConnectMCP(ctx, slopCfg); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to connect MCP %s: %v\n", mcpCfg.Name, err)
-		}
-	}
+	// The script's MCPs. Each one connects on its first call.
+	reg := configuredRegistry(cfg)
+	defer reg.Close()
+	server.RegisterMCPServices(ctx, rt, reg, logging.Default())
 
 	// Execute the monitor script under ctx so SIGINT/timeout stops it —
 	// print() goes to stdout for Monitor tool.
@@ -116,6 +103,8 @@ func cmdMonitor(args []string) {
 		if ctx.Err() != nil {
 			return
 		}
+		// First, as os.Exit runs no defers, and writing to a closed pipe ends us.
+		reg.Close()
 		fmt.Fprintf(os.Stderr, "Monitor script error: %v\n", err)
 		os.Exit(1)
 	}
@@ -255,7 +244,7 @@ func registerMonitorBuiltins(rt *slop.Runtime) {
 func printMonitorUsage() {
 	fmt.Print(`slop-mcp monitor - Run a SLOP script as a Claude Code monitor source
 
-Executes a SLOP script with all configured MCPs connected. The script's
+Executes a SLOP script that can call all configured MCPs. The script's
 print() output goes to stdout as one line per event, designed for Claude
 Code's Monitor tool. Also watches for messages sent via 'slop-mcp message'.
 

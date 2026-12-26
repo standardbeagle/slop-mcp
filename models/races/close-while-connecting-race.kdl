@@ -1,0 +1,68 @@
+// slop-mcp ends while an MCP server is still starting: a script's time limit, Ctrl-C, a closed terminal.
+// The server runs in a process group of its own, so nobody but slop-mcp ends it.
+//
+// The protection: Registry.Close knows of attempts to connect (Registry.dials), gives them up, and waits
+// until nothing of them runs. An attempt that begins later is refused. Not modelled: the 20 s after which
+// Close kills what is left.
+//
+//   statewalk check models/races/close-while-connecting-race.kdl --variants
+//
+// The orders are forced in internal/registry/group_unix_test.go and cmd/slop-mcp/script_stop_unix_test.go.
+model "close-while-connecting-race"
+fixture "one-starting-server"
+
+actor "slop" role="slop"
+
+machine "Server" {
+    state "NotStarted" initial=#true terminal=#true observe="no process"
+    state "Dialing" observe="the attempt is registered; no process yet"
+    state "Starting" observe="its process runs; the handshake is not over"
+    state "Connected" observe="its session is in the registry"
+    state "Gone" terminal=#true observe="its process group is over"
+    instance "s"
+
+    action "dial" environment=#true description="a call needs it; a closed registry refuses" {
+        move from="NotStarted" to="Dialing"
+        roles "slop"
+        requires "p is Running" bound=#true
+    }
+    action "start" environment=#true description="its process starts, even if the attempt was given up a moment ago" {
+        move from="Dialing" to="Starting"
+        roles "slop"
+        requires "p in (Running, Closing)" bound=#true
+    }
+    action "answer" environment=#true description="the handshake is over; the session is kept" {
+        move from="Starting" to="Connected"
+        roles "slop"
+        requires "p is Running" bound=#true
+    }
+    action "end" environment=#true description="the attempt or the session is closed, with its group; also a handshake that is over too late" {
+        move from="Starting" to="Gone"
+        move from="Connected" to="Gone"
+        roles "slop"
+        requires "p is Closing" bound=#true
+    }
+}
+
+machine "Process" {
+    state "Running" initial=#true observe="slop-mcp runs a script or serves"
+    state "Closing" observe="Registry.Close runs"
+    state "Exited" terminal=#true observe="whatever it had not ended goes on without it"
+    instance "p"
+
+    action "close" environment=#true description="the script is over or was stopped" {
+        move from="Running" to="Closing"
+        roles "slop"
+    }
+    action "exit" environment=#true description="Registry.Close returned" {
+        move from="Closing" to="Exited"
+        roles "slop"
+        requires "s in (NotStarted, Gone)" bound=#true
+    }
+}
+
+invariant "nobody-stays-behind" "count(Process, Exited) == 0 or (count(Server, Starting) == 0 and count(Server, Connected) == 0)"
+
+variant "close-knows-only-connections" expect="nobody-stays-behind" description="an attempt to connect is not waited for" {
+    change "Process.exit" "requires" from="s in (NotStarted, Gone)" to="s in (NotStarted, Dialing, Starting, Gone)"
+}
