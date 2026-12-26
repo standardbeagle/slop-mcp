@@ -13,6 +13,7 @@ import (
 
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
 	"github.com/standardbeagle/slop-mcp/internal/config"
+	"github.com/standardbeagle/slop-mcp/internal/recipes"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
@@ -49,21 +50,15 @@ func cmdMonitor(args []string) {
 	go watchMessages(ctx, newMessageReader(monitorMessagesPath()))
 
 	// If no script, just watch for messages until killed
-	if opts.scriptFile == "" && opts.inlineScript == "" {
+	if opts.scriptFile == "" && opts.inlineScript == "" && opts.recipe == "" {
 		<-ctx.Done()
 		return
 	}
 
-	var script string
-	if opts.inlineScript != "" {
-		script = opts.inlineScript
-	} else {
-		data, err := os.ReadFile(opts.scriptFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error reading script file: %v\n", err)
-			os.Exit(1)
-		}
-		script = string(data)
+	script, err := monitorScript(opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
 	}
 
 	// Load merged three-tier config (same path as serve)
@@ -130,6 +125,7 @@ func cmdMonitor(args []string) {
 type monitorOptions struct {
 	scriptFile   string
 	inlineScript string
+	recipe       string
 	showHelp     bool
 	timeout      time.Duration
 }
@@ -144,6 +140,14 @@ func parseMonitorArgs(args []string) (monitorOptions, error) {
 			}
 			opts.inlineScript = args[i+1]
 			i++
+		case args[i] == "--recipe":
+			if i+1 >= len(args) {
+				return opts, fmt.Errorf("--recipe requires a name")
+			}
+			opts.recipe = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--recipe="):
+			opts.recipe = strings.TrimPrefix(args[i], "--recipe=")
 		case args[i] == "--timeout":
 			if i+1 >= len(args) {
 				return opts, fmt.Errorf("--timeout requires a value")
@@ -174,7 +178,30 @@ func parseMonitorArgs(args []string) (monitorOptions, error) {
 	if opts.scriptFile != "" && opts.inlineScript != "" {
 		return opts, fmt.Errorf("provide either a script file or -e, not both")
 	}
+	if opts.scriptFile != "" && opts.recipe != "" {
+		return opts, fmt.Errorf("provide either a script file or --recipe, not both")
+	}
 	return opts, nil
+}
+
+// monitorScript returns the script to run. An inline script given with a recipe
+// runs before it and sets its parameters.
+func monitorScript(opts monitorOptions) (string, error) {
+	switch {
+	case opts.recipe != "":
+		recipe, err := recipes.Load(opts.recipe)
+		if err != nil {
+			return "", err
+		}
+		return opts.inlineScript + "\n" + recipe, nil
+	case opts.inlineScript != "":
+		return opts.inlineScript, nil
+	}
+	data, err := os.ReadFile(opts.scriptFile)
+	if err != nil {
+		return "", fmt.Errorf("reading script file: %w", err)
+	}
+	return string(data), nil
 }
 
 // watchMessages prints each new line from 'slop-mcp message' to stdout, where
@@ -238,10 +265,14 @@ Without a script, just watches for incoming messages.
 Usage:
   slop-mcp monitor [script.slop]        Run a monitor script file
   slop-mcp monitor -e '<script>'        Run an inline monitor script
+  slop-mcp monitor --recipe <name>      Run a built-in monitor recipe
   slop-mcp monitor                      Watch for messages only
 
 Options:
-  -e '<script>'        Execute inline script
+  -e '<script>'        Execute inline script; with --recipe, it runs first and
+                       sets the recipe's parameters
+  --recipe <name>      monitor_poll_delta (one tool) or monitor_multi_check
+                       (several tools)
   --timeout=<value>    Stop after the given time: seconds or duration like
                        "30s", "5m" (default: no timeout)
   --help, -h           Show this help
@@ -258,6 +289,13 @@ Examples:
 
   # Poll for changes with a script
   slop-mcp monitor watch-deploy.slop
+
+  # Print a tool's answer whenever it changes, checked every 60 seconds
+  slop-mcp monitor --recipe monitor_poll_delta -e '
+  store_set("mcp_name", "github")
+  store_set("tool_name", "list_issues")
+  store_set("params", {state: "open"})
+  store_set("interval", 60)'
 
   # Use with Claude Code Monitor tool:
   #   Monitor({

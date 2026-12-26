@@ -351,6 +351,9 @@ func (s *Server) handleRunSlop(
 		if err != nil {
 			return nil, RunSlopOutput{}, err
 		}
+		if recipes.NeedsMonitor(input.Recipe) {
+			return nil, RunSlopOutput{}, fmt.Errorf("recipe %q polls until it is stopped, which run_slop cannot do; run it in a shell: slop-mcp monitor --recipe %s -e '<parameters>'", input.Recipe, input.Recipe)
+		}
 		// Recipe becomes the script (can be combined with inline script as preamble)
 		if input.Script != "" {
 			input.Script = input.Script + "\n" + content

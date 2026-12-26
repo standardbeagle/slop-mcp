@@ -28,7 +28,7 @@ var extraReserved = map[string]struct{}{
 // buildReservedNames constructs a reference runtime with the full builtin set
 // and returns a membership tester over its global scope.
 func buildReservedNames() *slop.Runtime {
-	rt := slop.NewRuntime()
+	rt := registerMCPCall(slop.NewRuntime())
 	// print is registered per-runtime by the server; include it here so custom
 	// tool arg shorthands cannot shadow it.
 	rt.RegisterBuiltin("print", func(_ []slop.Value, _ map[string]slop.Value) (slop.Value, error) {

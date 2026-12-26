@@ -239,6 +239,7 @@ var SlopReference = []SlopFunction{
 	{Name: "assert_not_none", Category: "control", Signature: "assert_not_none(x)", Description: "Asserts x is not none", Example: `assert_not_none(value)`, Returns: "none"},
 	{Name: "error", Category: "control", Signature: "error(msg)", Description: "Raises an error", Example: `error("something went wrong")`, Returns: "none"},
 	{Name: "sleep", Category: "control", Signature: "sleep(seconds)", Description: "Sleeps for a number of seconds; fractions are allowed", Example: `sleep(1.5)`, Returns: "none"},
+	{Name: "__mcp_call__", Category: "control", Signature: "__mcp_call__(server, tool, params)", Description: "Calls an MCP tool whose server and name are in variables; params is a map", Example: `__mcp_call__("github", "get_repo", {owner: "npm", repo: "cli"})`, Returns: "any"},
 	{Name: "log_debug", Category: "control", Signature: "log_debug(msg)", Description: "Logs debug message", Example: `log_debug("starting")`, Returns: "none"},
 	{Name: "log_info", Category: "control", Signature: "log_info(msg)", Description: "Logs info message", Example: `log_info("processing")`, Returns: "none"},
 	{Name: "log_warn", Category: "control", Signature: "log_warn(msg)", Description: "Logs warning message", Example: `log_warn("deprecated")`, Returns: "none"},

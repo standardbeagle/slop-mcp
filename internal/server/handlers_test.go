@@ -2255,6 +2255,14 @@ func TestHandleRunSlop_Recipe_NotFound(t *testing.T) {
 	assert.Contains(t, err.Error(), "not found")
 }
 
+func TestHandleRunSlop_Recipe_MonitorNeedsTheCommand(t *testing.T) {
+	s := mockServer(nil)
+
+	_, _, err := s.handleRunSlop(t.Context(), &mcp.CallToolRequest{}, RunSlopInput{Recipe: "monitor_poll_delta"})
+
+	assert.ErrorContains(t, err, "slop-mcp monitor --recipe monitor_poll_delta")
+}
+
 func TestSearchTools_AppliesOverride(t *testing.T) {
 	upstreamDesc := "Original upstream description"
 	tool := registry.ToolInfo{

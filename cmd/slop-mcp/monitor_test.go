@@ -1,8 +1,13 @@
 package main
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/standardbeagle/slop-mcp/internal/builtins"
+	"github.com/standardbeagle/slop/pkg/slop"
 )
 
 func TestParseMonitorArgs(t *testing.T) {
@@ -11,6 +16,7 @@ func TestParseMonitorArgs(t *testing.T) {
 		args        []string
 		wantFile    string
 		wantInline  string
+		wantRecipe  string
 		wantHelp    bool
 		wantTimeout time.Duration
 		wantErr     bool
@@ -26,6 +32,10 @@ func TestParseMonitorArgs(t *testing.T) {
 		{name: "bad timeout", args: []string{"--timeout=0"}, wantErr: true},
 		{name: "unknown option", args: []string{"--verbose"}, wantErr: true},
 		{name: "extra positional", args: []string{"a.slop", "b.slop"}, wantErr: true},
+		{name: "recipe with parameters", args: []string{"--recipe", "monitor_poll_delta", "-e", "1"}, wantInline: "1", wantRecipe: "monitor_poll_delta"},
+		{name: "recipe equals", args: []string{"--recipe=monitor_poll_delta"}, wantRecipe: "monitor_poll_delta"},
+		{name: "missing recipe", args: []string{"--recipe"}, wantErr: true},
+		{name: "file and recipe", args: []string{"a.slop", "--recipe", "monitor_poll_delta"}, wantErr: true},
 		{name: "file and inline", args: []string{"a.slop", "-e", "1"}, wantErr: true},
 	}
 
@@ -47,6 +57,9 @@ func TestParseMonitorArgs(t *testing.T) {
 			if got.inlineScript != tt.wantInline {
 				t.Fatalf("inlineScript = %q, want %q", got.inlineScript, tt.wantInline)
 			}
+			if got.recipe != tt.wantRecipe {
+				t.Fatalf("recipe = %q, want %q", got.recipe, tt.wantRecipe)
+			}
 			if got.showHelp != tt.wantHelp {
 				t.Fatalf("showHelp = %v, want %v", got.showHelp, tt.wantHelp)
 			}
@@ -55,4 +68,42 @@ func TestParseMonitorArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The recipe runs in the monitor's own runtime: only it has changed().
+func TestMonitorScript_RecipeAfterItsParameters(t *testing.T) {
+	script, err := monitorScript(monitorOptions{
+		recipe:       "monitor_poll_delta",
+		inlineScript: `store_set("mcp_name", "m")` + "\n" + `store_set("tool_name", "t")` + "\n" + `store_set("interval", 7)`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rt := builtins.NewRuntime()
+	defer rt.Close()
+	registerMonitorBuiltins(rt)
+	rt.RegisterExternalService("m", answerOK{})
+	var slept any
+	rt.RegisterBuiltin("sleep", func(args []slop.Value, _ map[string]slop.Value) (slop.Value, error) {
+		slept = slop.ValueToGo(args[0])
+		return nil, errors.New("one poll is enough")
+	})
+
+	if _, err := builtins.RunScriptContext(t.Context(), rt, script); err == nil || !strings.Contains(err.Error(), "one poll is enough") {
+		t.Fatalf("the recipe did not reach its first pause: %v", err)
+	}
+	if slept != int64(7) {
+		t.Fatalf("slept %v, want 7", slept)
+	}
+
+	if _, err := monitorScript(monitorOptions{recipe: "nope"}); err == nil {
+		t.Fatal("an unknown recipe must be refused")
+	}
+}
+
+type answerOK struct{}
+
+func (answerOK) Call(string, []slop.Value, map[string]slop.Value) (slop.Value, error) {
+	return slop.NewStringValue("ok"), nil
 }

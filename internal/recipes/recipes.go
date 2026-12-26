@@ -50,6 +50,10 @@ func Load(name string) (string, error) {
 	return string(data), nil
 }
 
+// NeedsMonitor reports whether a recipe polls until it is stopped and uses what
+// only `slop-mcp monitor` offers: no time limit, print to stdout, changed().
+func NeedsMonitor(name string) bool { return strings.HasPrefix(name, "monitor_") }
+
 // extractDescription reads the first comment line from the embedded script.
 func extractDescription(name string) string {
 	data, err := scriptsFS.ReadFile("scripts/" + name + ".slop")
