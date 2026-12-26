@@ -14,11 +14,12 @@ import (
 	"reflect"
 )
 
-// maxExact is the largest magnitude up to which a float64 holds every integer.
+// maxExact is the magnitude from which on a float64 skips integers: it holds 2^53,
+// but adding 1 to that gives 2^53 again.
 const maxExact = 1 << 53
 
 // Decode decodes one JSON value like json.Unmarshal into an any, except that an
-// integer beyond 2^53 that fits an int64 becomes an int64. Every other number
+// integer from 2^53 on that fits an int64 becomes an int64. Every other number
 // stays a float64 on purpose: scripts divide them, and SLOP cuts off the
 // fraction when it divides two integers.
 func Decode(data []byte) (any, error) {
@@ -63,7 +64,7 @@ func Convert(v any) (any, error) {
 			}
 		}
 	case json.Number:
-		if i, err := val.Int64(); err == nil && (i > maxExact || i < -maxExact) {
+		if i, err := val.Int64(); err == nil && (i >= maxExact || i <= -maxExact) {
 			return i, nil
 		}
 		return val.Float64()
