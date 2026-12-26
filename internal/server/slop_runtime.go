@@ -14,6 +14,8 @@ import (
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
 	"github.com/standardbeagle/slop-mcp/internal/cli"
 	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
+	"github.com/standardbeagle/slop-mcp/internal/logging"
+	"github.com/standardbeagle/slop-mcp/internal/registry"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
@@ -68,17 +70,7 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 		builtins.RegisterMemory(rt, s.memoryStore)
 	}
 
-	// One lazy forwarding service per registered MCP -- including cached,
-	// configured-but-unconnected, and errored ones: keeps every MCP name in
-	// scope (so hyphenated identifiers still resolve) without connecting.
-	// EnsureConnected dials on first use.
-	for _, cfg := range s.registry.AllConfigs() {
-		rt.RegisterExternalService(cfg.Name, &registrySlopService{
-			server: s,
-			ctx:    ctx,
-			name:   cfg.Name,
-		})
-	}
+	RegisterMCPServices(ctx, rt, s.registry, s.logger)
 
 	// CLI tools as a service (accessible as cli.tool_name() in scripts).
 	if s.cliRegistry.Count() > 0 {
@@ -86,6 +78,21 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 	}
 
 	return rt
+}
+
+// RegisterMCPServices gives a script one lazy forwarding service per registered
+// MCP -- including cached, configured-but-unconnected, and errored ones: keeps
+// every MCP name in scope (so hyphenated identifiers still resolve) without
+// connecting. EnsureConnected dials on first use. Calls end with ctx.
+func RegisterMCPServices(ctx context.Context, rt *slop.Runtime, reg *registry.Registry, logger logging.Logger) {
+	for _, cfg := range reg.AllConfigs() {
+		rt.RegisterExternalService(cfg.Name, &registrySlopService{
+			registry: reg,
+			logger:   logger,
+			ctx:      ctx,
+			name:     cfg.Name,
+		})
+	}
 }
 
 // sleepDuration reads the argument of sleep(), a number of seconds.
@@ -173,21 +180,22 @@ func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string
 // the MCP on first use (EnsureConnected), so merely registering this service
 // costs nothing.
 type registrySlopService struct {
-	server *Server
-	ctx    context.Context
-	name   string
+	registry *registry.Registry
+	logger   logging.Logger
+	ctx      context.Context
+	name     string
 }
 
 // Call forwards service.method(args, kwargs) to the registry-managed MCP.
 func (m *registrySlopService) Call(method string, args []slop.Value, kwargs map[string]slop.Value) (slop.Value, error) {
 	arguments := buildMCPArguments(args, kwargs)
 
-	result, err := m.server.registry.ExecuteToolRaw(m.ctx, m.name, method, arguments)
+	result, err := m.registry.ExecuteToolRaw(m.ctx, m.name, method, arguments)
 	if err != nil {
 		// Warn (not Debug): a swallowed connect failure previously surfaced
 		// later as a baffling 'unknown service' error inside the script.
-		if m.server.logger != nil {
-			m.server.logger.Warn("slop MCP tool call failed", "mcp", m.name, "tool", method, "error", err)
+		if m.logger != nil {
+			m.logger.Warn("slop MCP tool call failed", "mcp", m.name, "tool", method, "error", err)
 		}
 		return nil, fmt.Errorf("MCP %q tool %q: %w", m.name, method, err)
 	}

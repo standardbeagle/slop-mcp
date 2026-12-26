@@ -13,6 +13,9 @@ import (
 
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
 	"github.com/standardbeagle/slop-mcp/internal/config"
+	"github.com/standardbeagle/slop-mcp/internal/logging"
+	"github.com/standardbeagle/slop-mcp/internal/registry"
+	"github.com/standardbeagle/slop-mcp/internal/server"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
@@ -74,33 +77,16 @@ func cmdRun(args []string) {
 	ctx, cancel := context.WithTimeout(baseCtx, opts.timeout)
 	defer cancel()
 
-	// Connect all configured MCPs
-	for _, mcpCfg := range cfg.MCPs {
-		// Normalize type for SLOP runtime
-		transportType := mcpCfg.Type
-		if transportType == "stdio" {
-			transportType = "command"
-		}
-
-		slopCfg := slop.MCPConfig{
-			Name:    mcpCfg.Name,
-			Type:    transportType,
-			Command: mcpCfg.Command,
-			Args:    mcpCfg.Args,
-			Env:     mapToSlice(mcpCfg.Env),
-			URL:     mcpCfg.URL,
-			Headers: mcpCfg.Headers,
-		}
-
-		if err := rt.ConnectMCP(ctx, slopCfg); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to connect MCP %s: %v\n", mcpCfg.Name, err)
-		}
-	}
+	// The script's MCPs. Each one connects on its first call.
+	reg := configuredRegistry(cfg)
+	defer reg.Close()
+	server.RegisterMCPServices(ctx, rt, reg, logging.Default())
 
 	// Execute script under the timeout/signal context.
 	result, err := builtins.RunScriptContext(ctx, rt, script)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Script execution error: %v\n", err)
+		reg.Close() // os.Exit runs no defers
 		os.Exit(1)
 	}
 
@@ -213,12 +199,14 @@ func parseTimeoutValue(s string) (time.Duration, error) {
 	return time.Duration(secs) * time.Second, nil
 }
 
-func mapToSlice(m map[string]string) []string {
-	result := make([]string, 0, len(m))
-	for k, v := range m {
-		result = append(result, k+"="+v)
+// configuredRegistry returns a registry that knows every MCP of cfg and has
+// connected none.
+func configuredRegistry(cfg *config.Config) *registry.Registry {
+	reg := registry.New()
+	for _, mcpCfg := range cfg.MCPs {
+		reg.SetConfigured(mcpCfg)
 	}
-	return result
+	return reg
 }
 
 func convertValue(v any) any {
@@ -293,7 +281,7 @@ Examples:
   slop-mcp run -e 'call fs:list_files {path: "/tmp"}' --json
 
 Notes:
-  - MCPs are connected before script execution
+  - An MCP is connected when the script first calls it
   - Script execution is standalone (no running server needed)
   - Use 'emit' in scripts to output values
 `)

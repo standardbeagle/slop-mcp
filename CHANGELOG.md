@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **More examples in the function reference are right.** `take`, `drop`, `chunk` and `window` take the number first; `find`, `index` and `partition` work on lists, not on text; `range` gives a sequence for a loop, not a list; `dedup` removes all duplicates; `url_encode` writes a space as `+`. `match` is a keyword and cannot be called: use `regex_match`.
 - **The scripts on the npm and PyPI pages run.** All three used syntax SLOP refuses. A test runs them now.
 - **A server behind `npx`, `uvx` or `sh -c` leaves no processes behind (Linux, macOS).** Closing it ended only the process slop-mcp had started. Each server now runs in a process group of its own; what is left of it after a close is asked to end, and killed after two seconds. A daemon that puts itself into its own group or session, as agnt's and lci's do, stays. `serve` and `monitor` also end in order when their terminal closes, unless started with `nohup`. A server can no longer ask for a password on the terminal slop-mcp runs in.
+- **`slop-mcp run` and `monitor` reach the same servers as `serve`.** They had a client of their own: a server with an `env` block got only that block, without `PATH` or `HOME`, and logins and configured headers were not sent. They also started every configured server before the script; now one starts when the script first calls it, and a server that cannot start no longer prints a warning to scripts that do not use it.
 
 ## [0.16.0] - 2026-12-25
 
