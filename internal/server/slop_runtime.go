@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
 	"github.com/standardbeagle/slop-mcp/internal/cli"
+	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
@@ -249,8 +250,7 @@ func resultToSlopValue(result *mcp.CallToolResult) slop.Value {
 func contentItemToSlopValue(content mcp.Content) slop.Value {
 	switch c := content.(type) {
 	case *mcp.TextContent:
-		var parsed any
-		if err := json.Unmarshal([]byte(c.Text), &parsed); err == nil {
+		if parsed, err := jsonnum.Decode([]byte(c.Text)); err == nil {
 			return slop.GoToValue(parsed)
 		}
 		return slop.NewStringValue(c.Text)

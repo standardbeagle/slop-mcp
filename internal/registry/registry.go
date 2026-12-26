@@ -22,6 +22,7 @@ import (
 	"github.com/standardbeagle/slop-mcp/internal/auth"
 	"github.com/standardbeagle/slop-mcp/internal/cache"
 	"github.com/standardbeagle/slop-mcp/internal/config"
+	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
 	"github.com/standardbeagle/slop-mcp/internal/logging"
 )
 
@@ -1934,6 +1935,7 @@ func (r *Registry) callRaw(ctx context.Context, mcpName, toolName string, args a
 	})
 	if err == nil {
 		conn.calls.gotAnswer()
+		restoreIntegers(result)
 		return result, nil
 	}
 	if answer := serverAnswer(err); answer != nil {
@@ -2360,6 +2362,21 @@ func fetchTools(ctx context.Context, mcpName string, session *mcp.ClientSession)
 		})
 	}
 	return tools, nil
+}
+
+// restoreIntegers puts back the large integers the SDK rounded in the structured
+// content, from the text copy of it. Without such a copy they stay rounded.
+func restoreIntegers(result *mcp.CallToolResult) {
+	if result.StructuredContent == nil {
+		return
+	}
+	var texts []string
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			texts = append(texts, text.Text)
+		}
+	}
+	result.StructuredContent = jsonnum.Restore(result.StructuredContent, texts...)
 }
 
 func contentToAny(result *mcp.CallToolResult) any {
