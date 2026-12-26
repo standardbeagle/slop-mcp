@@ -361,9 +361,7 @@ func (s *Server) customizeDefineCustom(ctx context.Context, in CustomizeToolsInp
 
 	// Syntax-check the body now, while the defining context is present, instead
 	// of deferring the error to the first execution of the custom tool.
-	// Constructing a runtime rebinds slop's package-global pipeline caller, so
-	// hold the process-wide exec lock across construct+parse to avoid racing a
-	// concurrent script execution (see builtins.slopExecMu).
+	// It waits its turn like every script (see builtins.slopExecMu).
 	if err := builtins.LockSlopExec(ctx); err != nil {
 		return nil, customizeToolsOutput{}, err
 	}
