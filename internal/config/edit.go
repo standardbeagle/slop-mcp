@@ -23,11 +23,13 @@ func editConfig(src string, before, after *Config) (string, error) {
 		return strings.ReplaceAll(text, "\n", eol)
 	}
 
+	errByHand := fmt.Errorf("this change cannot be made without disturbing the rest of the file; nothing was written, please edit it by hand")
 	out := src
+	seen := map[string]bool{}
 	// From the end to the start, so that the offsets of the earlier nodes hold.
 	for _, node := range slices.Backward(nodeSpans(src)) {
 		// An unreadable part cannot be a server of before; the check below decides.
-		parsed, err := ParseKDLConfig(src[node.start:node.end], SourceProject)
+		parsed, err := ParseKDLConfig(src[node.start:node.end]+"\n", SourceProject)
 		if err != nil || len(parsed.MCPs) != 1 {
 			continue
 		}
@@ -35,6 +37,11 @@ func editConfig(src string, before, after *Config) (string, error) {
 			if _, listed := before.MCPs[name]; !listed {
 				continue
 			}
+			// The parser refuses two servers of one name, so it leaves out one of these.
+			if seen[name] {
+				return "", errByHand
+			}
+			seen[name] = true
 			if _, kept := after.MCPs[name]; !kept {
 				start, end := removalSpan(out, node)
 				out = out[:start] + out[end:]
@@ -59,7 +66,7 @@ func editConfig(src string, before, after *Config) (string, error) {
 
 	written, err := ParseKDLConfig(out, SourceProject)
 	if err != nil || !maps.EqualFunc(written.MCPs, after.MCPs, sameMCP) {
-		return "", fmt.Errorf("this change cannot be made without disturbing the rest of the file; nothing was written, please edit it by hand")
+		return "", errByHand
 	}
 	return out, nil
 }

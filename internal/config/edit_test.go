@@ -106,6 +106,7 @@ func TestEditConfig_KeepsWhatStandsAround(t *testing.T) {
 		"raw string with quotes":    `mcp "a" command=r#"say "hi""#`,
 		"raw string in a block":     `mcp "a" { command r"C:\data\"; }`,
 		"continued behind comments": "mcp \"a\" \\\n// why\n\n    command=\"x\"",
+		"number at its end":         `mcp "a" command="x" max_retries=0`,
 		"continued in its line":     `mcp "a" { command "x"; args "x" \ "y"; }`,
 	}
 	around := map[string]string{
@@ -141,6 +142,16 @@ func TestEditConfig_RefusesWhatItCannotPlace(t *testing.T) {
 
 	_, err = editConfig(src, before, before)
 	require.ErrorContains(t, err, "nothing was written")
+
+	// The parser lets a /- at the end of a block count for the next server.
+	path := filepath.Join(t.TempDir(), "config.kdl")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	src = "mcp \"x\" { command \"c\"; /- }\nmcp \"a\" { command \"old\"; }\nmcp \"a\" { command \"new\"; }\n"
+	require.NoError(t, os.WriteFile(path, []byte(src), 0o600))
+	require.ErrorContains(t, RemoveMCPFromFile(path, "a"), "nothing was written")
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, src, string(got))
 }
 
 func TestUpdateConfigFile_WritesThroughLinks(t *testing.T) {
