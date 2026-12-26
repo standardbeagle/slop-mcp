@@ -133,9 +133,7 @@ type slopExecutionResult struct {
 // builtins.LockSlopExec across construction and this call; onExecDone is invoked
 // exactly once when rt.Execute truly returns (which may be after this function
 // has already returned on timeout) and is where the caller releases that lock.
-// Releasing only when execution actually ends -- not when the timeout fires --
-// keeps a detached, still-running script from having the shared pipeline global
-// rebound out from under it.
+// It is released when execution actually ends, not when the timeout fires.
 func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string, onExecDone func()) (slop.Value, error) {
 	// The buffered channel guarantees the worker can always send and exit even
 	// after we return on timeout, so no goroutine leaks.
@@ -163,12 +161,12 @@ func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string
 	case result := <-done:
 		return result.value, result.err
 	case <-ctx.Done():
-		// rt.Execute is not context-aware, and slop v0.3.0 does not apply the
-		// runtime's MaxDuration. MCP and CLI calls and sleep end with ctx, and
-		// MaxIterations bounds loops, so nearly every script stops shortly after
-		// and then runs onExecDone. One that computes on (recursion is not
-		// bounded), or calls a subprocess that does not read its input, keeps
-		// the exec lock until that is over. Do not Close
+		// rt.Execute is not context-aware. MCP and CLI calls and sleep end with
+		// ctx, slop checks the runtime's MaxDuration at each round of a loop and
+		// each service call, and it limits the call depth, so nearly every script
+		// stops shortly after and then runs onExecDone. A function that calls
+		// itself twice or more without a loop is not checked (slop v0.4.0) and
+		// keeps the exec lock until it is done. Do not Close
 		// here: the caller owns the runtime's lifecycle via its deferred Close,
 		// and Close only tears down the (empty) MCP manager.
 		return nil, fmt.Errorf("SLOP execution canceled or timed out: %w", ctx.Err())

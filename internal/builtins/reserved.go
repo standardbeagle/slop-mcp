@@ -9,11 +9,8 @@ import "github.com/standardbeagle/slop/pkg/slop"
 // hand-maintained list, which drifted out of date (missing crypto_*, jwt_*,
 // store_keys, dedent, ... and listing never-registered names).
 //
-// Built eagerly at package initialization: init runs single-threaded, so the
-// construction (which rebinds slop's package-global pipeline caller) races
-// nothing, and IsReservedBuiltin never constructs a runtime at call time --
-// important because it is called from inside the process-wide exec lock, where
-// acquiring that lock again would deadlock.
+// Built once at package initialization, so that IsReservedBuiltin does not
+// construct a runtime for each name.
 var reservedNames = buildReservedNames()
 
 // extraReserved covers names that are NOT registered builtins in the global
@@ -28,7 +25,7 @@ var extraReserved = map[string]struct{}{
 // buildReservedNames constructs a reference runtime with the full builtin set
 // and returns a membership tester over its global scope.
 func buildReservedNames() *slop.Runtime {
-	rt := registerMCPCall(slop.NewRuntime())
+	rt := NewRuntime()
 	// print is registered per-runtime by the server; include it here so custom
 	// tool arg shorthands cannot shadow it.
 	rt.RegisterBuiltin("print", func(_ []slop.Value, _ map[string]slop.Value) (slop.Value, error) {

@@ -11,10 +11,8 @@ import (
 )
 
 // TestHandleRunSlop_ConcurrentPipeline exercises many concurrent run_slop calls
-// that each use pipeline builtins (map/reduce). slop v0.3.0 binds the pipeline
-// function caller to a package global at construction, so without the
-// process-wide construct+execute lock these would race the global and misroute
-// callbacks across runtimes. Run with -race to catch regressions.
+// that each use pipeline builtins (map/reduce): their callbacks must stay with
+// their own runtime. Run with -race to catch regressions.
 func TestHandleRunSlop_ConcurrentPipeline(t *testing.T) {
 	s := mockServer([]registry.ToolInfo{})
 	ctx := context.Background()
