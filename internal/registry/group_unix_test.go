@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	// Neither notices that the server.s input ended, nor holds any of the server's pipes.
+	// Neither notices that the server's input ended, nor holds any of its pipes.
 	deafChild   = `trap "" TERM; echo $$ >"$UP"; exec sleep 600`
 	politeChild = `trap "echo bye >&9; exit" TERM; echo $$ >"$UP"; sleep 600 & wait`
 )
