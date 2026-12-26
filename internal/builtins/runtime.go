@@ -8,9 +8,11 @@ import (
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
-// slopExecMu lets one script run at a time. slop v0.3.0 needed that: it bound
-// the callbacks of map/filter/reduce to a package global. v0.4.0 binds them per
-// runtime, so the lock can go once scripts are tested side by side.
+// slopExecMu lets one script run at a time. slop itself no longer needs that:
+// since v0.4.1 runtimes share no unguarded state. Scripts do: store_set and
+// mem_save lock only their own call, so two scripts that load a value, change it
+// and save it would lose one of the changes. The lock can go once there is a call
+// that changes a stored value in one step.
 //
 // It is a channel rather than a mutex so that waiting for it can be given up: a
 // script can hold it for as long as its MCP calls take.
