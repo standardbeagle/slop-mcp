@@ -515,6 +515,9 @@ func updateConfigFile(path string, change func(*Config) error) error {
 	}
 	defer func() { _ = unlock() }()
 
+	if info, err := os.Stat(file); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s: %s is not a regular file", path, file)
+	}
 	src, err := os.ReadFile(file)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -542,8 +545,10 @@ func updateConfigFile(path string, change func(*Config) error) error {
 // yet.
 func followLinks(path string) (string, error) {
 	for range 40 {
-		if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
-			path = filepath.Join(dir, filepath.Base(path))
+		// Split, unlike Dir, keeps a ".." behind a linked directory for EvalSymlinks.
+		dir, base := filepath.Split(path)
+		if dir, err := filepath.EvalSymlinks(dir); err == nil {
+			path = filepath.Join(dir, base)
 		}
 		target, err := os.Readlink(path)
 		if err != nil {

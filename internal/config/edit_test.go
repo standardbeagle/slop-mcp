@@ -73,11 +73,12 @@ func TestEditConfig_KeepsTheRestOfTheFile(t *testing.T) {
 		change func(string) error
 		want   string
 	}{
-		"add":                   {handWritten, add(newMCP), handWritten + "\n" + newBlock},
-		"add one commented out": {handWritten, add(MCPConfig{Name: "off", Command: "n"}), handWritten + "\n" + strings.Replace(newBlock, "new", "off", 1)},
-		"add the same again":    {handWritten, add(MCPConfig{Name: "last", Command: "run", Env: map[string]string{"A": "1"}}), handWritten},
-		"add to an empty file":  {"", add(newMCP), newBlock},
-		"add after no newline":  {`mcp "a" { command "a"; } // why`, add(newMCP), `mcp "a" { command "a"; } // why` + "\n\n" + newBlock},
+		"add":                     {handWritten, add(newMCP), handWritten + "\n" + newBlock},
+		"add one commented out":   {handWritten, add(MCPConfig{Name: "off", Command: "n"}), handWritten + "\n" + strings.Replace(newBlock, "new", "off", 1)},
+		"add the same again":      {handWritten, add(MCPConfig{Name: "last", Command: "run", Env: map[string]string{"A": "1"}}), handWritten},
+		"add the same as command": {handWritten, add(MCPConfig{Name: "last", Type: "command", Command: "run", Env: map[string]string{"A": "1"}}), handWritten},
+		"add to an empty file":    {"", add(newMCP), newBlock},
+		"add after no newline":    {`mcp "a" { command "a"; } // why`, add(newMCP), `mcp "a" { command "a"; } // why` + "\n\n" + newBlock},
 		"replace": {handWritten, add(MCPConfig{Name: "remote", URL: "https://example.org"}), strings.Replace(handWritten,
 			`mcp "remote" { url "https://example.com/mcp"; type "sse"; }`,
 			"mcp \"remote\" {\n    type \"http\"\n    url \"https://example.org\"\n}", 1)},
@@ -97,8 +98,41 @@ func TestEditConfig_KeepsTheRestOfTheFile(t *testing.T) {
 	}
 }
 
-// Whatever the source looks like, an edit is written only if it reads back as
-// intended.
+// The scanner has to see the end of a server's block where the parser sees it:
+// everything else in the file stays, byte for byte.
+func TestEditConfig_KeepsWhatStandsAround(t *testing.T) {
+	servers := map[string]string{
+		"raw string behind =":       `mcp "a" command=r"C:\data\"`,
+		"raw string with quotes":    `mcp "a" command=r#"say "hi""#`,
+		"raw string in a block":     `mcp "a" { command r"C:\data\"; }`,
+		"continued behind comments": "mcp \"a\" \\\n// why\n\n    command=\"x\"",
+		"continued in its line":     `mcp "a" { command "x"; args "x" \ "y"; }`,
+	}
+	around := map[string]string{
+		"nothing":                   "",
+		"server":                    "mcp \"c\" { command \"c\"; }\n",
+		"notes and commented out":   "// notes, r\" and {\n/-mcp \"b\" { command \"y\"; }\n",
+		"old version, line above":   "/-\nmcp \"a\" { command \"old\"; }\n",
+		"old version, comment, too": "/- // old\nmcp \"a\" { command \"old\"; }\n",
+	}
+	for serverName, server := range servers {
+		for aboveName, above := range around {
+			for belowName, below := range around {
+				if above == below && above != "" {
+					continue
+				}
+				t.Run(serverName+"/"+aboveName+"/"+belowName, func(t *testing.T) {
+					src := above + server + "\n" + below
+					assert.Equal(t, above+below, editFile(t, src, remove("a")))
+					assert.Equal(t, above+strings.Replace(newBlock, "new", "a", 1)+below,
+						editFile(t, src, add(MCPConfig{Name: "a", Command: "n"})))
+				})
+			}
+		}
+	}
+}
+
+// An edit that would not read back as intended is not written.
 func TestEditConfig_RefusesWhatItCannotPlace(t *testing.T) {
 	src := `mcp "a" { command "a"; }`
 	before, err := ParseKDLConfig(src, SourceProject)
@@ -126,9 +160,12 @@ func TestUpdateConfigFile_WritesThroughLinks(t *testing.T) {
 				require.NoError(t, os.WriteFile(file, []byte("// mine\n"), 0o600))
 				want = "// mine\n\n" + newBlock
 			}
-			// Two links, one behind the other, the second one relative.
+			// Two links, one behind the other, the second one relative and through a
+			// linked directory, whose parent is not the one the text suggests.
+			require.NoError(t, os.Mkdir(filepath.Join(dotfiles, "sub"), 0o755))
+			require.NoError(t, os.Symlink(filepath.Join(dotfiles, "sub"), filepath.Join(home, "via")))
 			between := filepath.Join(home, "between.kdl")
-			require.NoError(t, os.Symlink(filepath.Join("..", "dotfiles", "slop.kdl"), between))
+			require.NoError(t, os.Symlink("via/../slop.kdl", between))
 			require.NoError(t, os.Symlink(between, link))
 
 			require.NoError(t, AddMCPConfigToFile(link, MCPConfig{Name: "new", Command: "n"}))
@@ -141,6 +178,16 @@ func TestUpdateConfigFile_WritesThroughLinks(t *testing.T) {
 			assert.Equal(t, want, string(got))
 		})
 	}
+}
+
+func TestUpdateConfigFile_LinkToADevice(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("there is no /dev/null")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	link := filepath.Join(t.TempDir(), "config.kdl")
+	require.NoError(t, os.Symlink(os.DevNull, link))
+	require.ErrorContains(t, AddMCPConfigToFile(link, MCPConfig{Name: "new", Command: "n"}), "not a regular file")
 }
 
 func TestUpdateConfigFile_LinkInACircle(t *testing.T) {

@@ -64,8 +64,14 @@ func editConfig(src string, before, after *Config) (string, error) {
 	return out, nil
 }
 
-// sameMCP reports whether two servers are written to a config in the same way.
+// sameMCP reports whether two servers have the same settings. "command" is
+// another name for "stdio".
 func sameMCP(a, b MCPConfig) bool {
+	for _, m := range []*MCPConfig{&a, &b} {
+		if m.Type == "command" {
+			m.Type = "stdio"
+		}
+	}
 	return formatMCPBlock(a) == formatMCPBlock(b)
 }
 
@@ -120,10 +126,14 @@ type nodeSpan struct{ start, end int }
 func nodeSpans(src string) []nodeSpan {
 	var spans []nodeSpan
 	node := nodeSpan{start: -1}
-	commentedOut := false
+	commentedOut := false // by a /-, which may stand lines before its node
+	continued := false    // by a \, up to the next thing that is no comment or newline
 	depth := 0
 	finish := func() {
-		if node.start >= 0 && !commentedOut {
+		if node.start < 0 {
+			return
+		}
+		if !commentedOut {
 			spans = append(spans, node)
 		}
 		node = nodeSpan{start: -1}
@@ -143,24 +153,18 @@ func nodeSpans(src string) []nodeSpan {
 		case strings.HasPrefix(src[i:], "/-"):
 			next = i + len("/-")
 			if node.start < 0 {
-				commentedOut = true
+				commentedOut, content = true, false
 			}
 		case c == '"':
 			next = quotedEnd(src, i)
 		case c == 'r' && !inWord && rawStringEnd(src, i) > 0:
 			next = rawStringEnd(src, i)
-		case c == '\\': // the node goes on in the next line
-			next = lineEnd(src, i)
-			if strings.HasPrefix(src[next:], "\r\n") {
-				next++
-			}
-			if next < len(src) {
-				_, size := utf8.DecodeRuneInString(src[next:])
-				next += size
-			}
 		case isKDLNewline(c), c == ';':
 			content = false
-			if depth == 0 {
+			if c == ';' {
+				continued = false
+			}
+			if depth == 0 && !continued {
 				finish()
 			}
 		case unicode.IsSpace(c), c == '\uFEFF':
@@ -170,9 +174,10 @@ func nodeSpans(src string) []nodeSpan {
 		case c == '}':
 			depth--
 		default:
-			word = true
+			word = !strings.ContainsRune(`=()<>[],\`, c)
 		}
 		if content {
+			continued = c == '\\'
 			if node.start < 0 {
 				node.start = i
 			}
