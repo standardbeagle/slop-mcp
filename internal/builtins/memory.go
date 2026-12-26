@@ -14,6 +14,7 @@ import (
 	"github.com/standardbeagle/slop-mcp/internal/atomicfile"
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/standardbeagle/slop-mcp/internal/filelock"
+	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
 	"github.com/standardbeagle/slop-mcp/internal/overrides"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
@@ -69,6 +70,8 @@ type memoryBankMeta struct {
 }
 
 type memoryEntry struct {
+	// Value and Schema hold json.Number after loadBank, so that saving the bank
+	// writes the numbers of all its entries unchanged. scriptValue converts them.
 	Value       any       `json:"value"`
 	Description string    `json:"description,omitempty"`
 	Schema      any       `json:"schema,omitempty"`
@@ -138,7 +141,7 @@ func (m *MemoryStore) loadBank(bank string) (*memoryBank, error) {
 		return nil, err
 	}
 	var b memoryBank
-	if err := json.Unmarshal(data, &b); err != nil {
+	if err := jsonnum.Unmarshal(data, &b); err != nil {
 		return nil, fmt.Errorf("corrupt bank file %s: %w", bank, err)
 	}
 	// A bank file with `"entries": null` (hand-edited, older writer, partial
@@ -148,6 +151,15 @@ func (m *MemoryStore) loadBank(bank string) (*memoryBank, error) {
 		b.Entries = make(map[string]*memoryEntry)
 	}
 	return &b, nil
+}
+
+// scriptValue converts a value or schema of a loaded bank for a script.
+func scriptValue(stored any) (slop.Value, error) {
+	v, err := jsonnum.Convert(stored)
+	if err != nil {
+		return nil, err
+	}
+	return slop.GoToValue(v), nil
 }
 
 func (m *MemoryStore) saveBank(bank string, b *memoryBank) error {
@@ -299,7 +311,11 @@ func RegisterMemory(rt *slop.Runtime, store *MemoryStore) {
 			return slop.NewNullValue(), nil
 		}
 
-		return slop.GoToValue(entry.Value), nil
+		value, err := scriptValue(entry.Value)
+		if err != nil {
+			return nil, fmt.Errorf("mem_load: %w", err)
+		}
+		return value, nil
 	})
 
 	rt.RegisterBuiltin("mem_delete", func(args []slop.Value, kwargs map[string]slop.Value) (slop.Value, error) {
@@ -440,7 +456,11 @@ func RegisterMemory(rt *slop.Runtime, store *MemoryStore) {
 			"updated_at":  entry.UpdatedAt.Format(time.RFC3339),
 		}
 		if entry.Schema != nil {
-			result["schema"] = entry.Schema
+			schema, err := scriptValue(entry.Schema)
+			if err != nil {
+				return nil, fmt.Errorf("mem_info: %w", err)
+			}
+			result["schema"] = schema
 		}
 		return slop.GoToValue(result), nil
 	})
@@ -598,7 +618,11 @@ func RegisterMemory(rt *slop.Runtime, store *MemoryStore) {
 						"size":        entry.Size,
 					}
 					if includeValues {
-						m["value"] = entry.Value
+						value, err := scriptValue(entry.Value)
+						if err != nil {
+							return nil, fmt.Errorf("mem_search: %s/%s: %w", bn, key, err)
+						}
+						m["value"] = value
 					}
 					results = append(results, m)
 				}

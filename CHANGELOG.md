@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Stored numbers keep their digits.** Every save into a memory bank wrote the whole bank anew and rounded the integers above 2^53 in all its entries, such as IDs, also in those it did not touch. `mem_load`, `mem_search` and `memory-cli` gave them rounded too. A number that is already rounded in the file stays so: save it again.
 - **`slop-mcp run` prints emitted values as they are.** Whole numbers above 2^53 were rounded in emitted values, and with `--json` in the result too. Lists, maps and text came out in SLOP's inner form, `{"Elements": [{"Value": 1}]}`; they are plain JSON now, as in `run_slop`. If you parse that inner form, read the plain values instead. A script without a result prints no `{}` for it any more, and a value JSON cannot hold, such as NaN, is reported as an error.
 - **The examples in `slop-mcp run --help` are valid SLOP.**
 

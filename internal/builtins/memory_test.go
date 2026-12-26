@@ -431,3 +431,36 @@ func TestMemoryStore_BackwardCompat(t *testing.T) {
 	list := result.(*slop.ListValue)
 	assert.Equal(t, 1, len(list.Elements))
 }
+
+// A bank is read and written as a whole: saving one key must not round the
+// numbers of the others.
+func TestMemoryStore_KeepsTheDigitsOfEveryEntry(t *testing.T) {
+	rt, store := newMemoryRuntime(t)
+	defer rt.Close()
+
+	bank := `{"_meta": {"version": 1}, "entries": {
+		"id":   {"value": {"id": 9007199254740993}, "schema": {"max": 9007199254740995}},
+		"huge": {"value": 123456789012345678901234567890}
+	}}`
+	require.NoError(t, os.WriteFile(store.bankPath("ids"), []byte(bank), 0o600))
+
+	_, err := rt.Execute(`mem_save("ids", "other", 1)
+mem_delete("ids", "other")`)
+	require.NoError(t, err)
+
+	data, err := os.ReadFile(store.bankPath("ids"))
+	require.NoError(t, err)
+	for _, digits := range []string{"9007199254740993", "9007199254740995", "123456789012345678901234567890"} {
+		assert.Contains(t, string(data), digits)
+	}
+
+	for script, want := range map[string]any{
+		`mem_load("ids", "id")["id"]`:                                           int64(9007199254740993),
+		`mem_info("ids", "id")["schema"]["max"]`:                                int64(9007199254740995),
+		`mem_search("id", bank: "ids", include_values: true)[0]["value"]["id"]`: int64(9007199254740993),
+	} {
+		got, err := rt.Execute(script)
+		require.NoError(t, err, script)
+		assert.Equal(t, want, slop.ValueToGo(got), script)
+	}
+}

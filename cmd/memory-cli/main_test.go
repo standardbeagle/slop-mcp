@@ -291,3 +291,34 @@ func TestSearchBankFilesPropagatesCallbackError(t *testing.T) {
 		t.Fatal("expected callback error")
 	}
 }
+
+func TestWriteKeepsTheDigitsOfEveryEntry(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, args := range [][]string{
+		{"ids", "first", `{"id": 9007199254740993}`, "--scope", "user"},
+		{"ids", "second", "123456789012345678901234567890", "--scope", "user"},
+		{"ids", "third", "1", "--scope", "user"},
+	} {
+		if err := cmdWrite(args); err != nil {
+			t.Fatalf("cmdWrite(%v): %v", args, err)
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(getUserMemoryDir(), "ids.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, digits := range []string{"9007199254740993", "123456789012345678901234567890"} {
+		if !strings.Contains(string(data), digits) {
+			t.Errorf("the bank lost %s:\n%s", digits, data)
+		}
+	}
+}
+
+func TestParseValueTakesWhatIsNoJSONAsText(t *testing.T) {
+	for _, raw := range []string{"12 monkeys", "1e400", "{", ""} {
+		if got := parseValue(raw); got != raw {
+			t.Errorf("parseValue(%q) = %#v, want the text", raw, got)
+		}
+	}
+}
