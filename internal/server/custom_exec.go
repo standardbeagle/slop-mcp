@@ -111,10 +111,9 @@ func checkType(name string, val any, expectedType string) error {
 // The depth guard below is currently latent: custom tools cannot yet invoke one
 // another (no "_custom" service is registered in newSlopRuntime), so depth never
 // exceeds 0. It is retained deliberately as the safety net for when custom-tool
-// composition is wired up. NOTE for that future work: composition also requires
-// making the process-wide exec lock reentrant (or scoping it), since a nested
-// executeCustomTool would otherwise deadlock on LockSlopExec before this guard
-// could fire.
+// composition is wired up. NOTE for that future work: a nested custom tool must
+// not take the script lock again, which could deadlock, and the outer script has
+// to run alone if a tool it can reach has to (see builtins.LockScript).
 func (s *Server) executeCustomTool(ctx context.Context, ct overrides.CustomTool, args map[string]any) (any, error) {
 	if customDepth(ctx) >= 16 {
 		return nil, ErrCustomToolRecursion
@@ -125,17 +124,17 @@ func (s *Server) executeCustomTool(ctx context.Context, ct overrides.CustomTool,
 		return nil, fmt.Errorf("args: %w", err)
 	}
 
-	// Hold the process-wide SLOP construct+execute lock across construction and
-	// execution (see builtins.slopExecMu). Released exactly once when execution
-	// truly ends, via executeSlopWithContext's worker.
-	execCtx, cancel, relOnce, err := beginSlopExec(ctx)
+	// Hold the script lock across construction and execution (see
+	// builtins.LockScript). Released exactly once when execution truly ends, via
+	// executeSlopWithContext's worker.
+	execCtx, cancel, relOnce, err := beginSlopExec(ctx, ct.Body)
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
-	// Release the exec lock if we panic before handing the runtime to
+	// Release the script lock if we panic before handing the runtime to
 	// executeSlopWithContext's worker (which otherwise owns the release);
-	// otherwise a construction/binding panic would deadlock all execution.
+	// otherwise a construction/binding panic would hold up other scripts forever.
 	handedOff := false
 	defer func() {
 		if !handedOff {

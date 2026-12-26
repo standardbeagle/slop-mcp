@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,7 +39,7 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 	})
 
 	// SLOP's own sleep goes on after the script has timed out, and the script
-	// holds the exec lock until it returns.
+	// holds the script lock until it returns.
 	rt.RegisterBuiltin("sleep", func(args []slop.Value, _ map[string]slop.Value) (slop.Value, error) {
 		duration, ok := sleepDuration(args)
 		if !ok {
@@ -113,15 +112,16 @@ func sleepDuration(args []slop.Value) (d time.Duration, ok bool) {
 	return time.Duration(min(seconds, most) * float64(time.Second)), seconds >= 0
 }
 
-// beginSlopExec waits for the process-wide exec lock (see builtins.LockSlopExec)
-// and then starts the script's time: waiting for another script must not use it
-// up. release may be called more than once.
-func beginSlopExec(ctx context.Context) (execCtx context.Context, cancel context.CancelFunc, release func(), err error) {
-	if err := builtins.LockSlopExec(ctx); err != nil {
+// beginSlopExec waits until script may run (see builtins.LockScript) and then
+// starts its time: waiting for another script must not use it up. release may be
+// called more than once.
+func beginSlopExec(ctx context.Context, script string) (execCtx context.Context, cancel context.CancelFunc, release func(), err error) {
+	release, err = builtins.LockScript(ctx, script)
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	execCtx, cancel = context.WithTimeout(ctx, defaultSlopExecutionTimeout)
-	return execCtx, cancel, sync.OnceFunc(builtins.UnlockSlopExec), nil
+	return execCtx, cancel, release, nil
 }
 
 type slopExecutionResult struct {
@@ -129,8 +129,8 @@ type slopExecutionResult struct {
 	err   error
 }
 
-// executeSlopWithContext runs a script under a timeout. The caller MUST hold
-// builtins.LockSlopExec across construction and this call; onExecDone is invoked
+// executeSlopWithContext runs a script under a timeout. The caller MUST hold the
+// script's lock (beginSlopExec) across construction and this call; onExecDone is invoked
 // exactly once when rt.Execute truly returns (which may be after this function
 // has already returned on timeout) and is where the caller releases that lock.
 // It is released when execution actually ends, not when the timeout fires.
@@ -139,8 +139,8 @@ func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string
 	// after we return on timeout, so no goroutine leaks.
 	done := make(chan slopExecutionResult, 1)
 	go func() {
-		// Outer defer always releases the exec lock, even on panic, so a single
-		// bad script cannot deadlock every future execution.
+		// Outer defer always releases the script lock, even on panic, so a
+		// single bad script cannot hold up the others forever.
 		defer func() {
 			if onExecDone != nil {
 				onExecDone()

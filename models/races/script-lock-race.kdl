@@ -1,0 +1,101 @@
+// Two scripts in one slop-mcp process that change the same stored value. One changes it in one step, with
+// store_update or mem_update (stored-value-race.kdl shows that this is one step). The other one loads it,
+// computes and saves, without a look at what is stored by then; its save may be hidden, in a template whose
+// text comes from a file.
+//
+// The protection: a script that may save in two steps runs alone, and so does one of which that cannot be told
+// (runsAlone and scriptLock in internal/builtins/script_lock.go). "Alone" is without the scripts that run side by
+// side too, not only without its own kind. Two scripts that both save in two steps exclude each other by the
+// same lock; TestLockScript has that order.
+//
+//   statewalk check models/races/script-lock-race.kdl --variants
+//
+// The forced order is TestRunScript_KeepsTheChangesOfOthers in internal/builtins/script_lock_test.go.
+model "script-lock-race"
+fixture "one-stored-counter"
+
+actor "slop" role="slop"
+
+machine "Value" {
+    state "Old" initial=#true observe="no change is stored"
+    state "One" observe="holds one change"
+    state "Both" terminal=#true observe="holds both changes"
+    instance "v"
+}
+
+machine "InTwoSteps" {
+    state "Asked" initial=#true observe="waits until no other script runs"
+    state "Runs" observe="has the lock, has not loaded the value"
+    state "HasOld" observe="computes from the value without a change"
+    state "HasOne" observe="computes from the value with one change"
+    state "Told" terminal=#true observe="has saved and ended"
+    instance "a"
+
+    action "start" environment=#true description="gets the lock" {
+        move from="Asked" to="Runs"
+        roles "slop"
+        requires "b in (Asked, Told)" bound=#true
+    }
+    action "load-old" environment=#true description="loads the value" {
+        move from="Runs" to="HasOld"
+        roles "slop"
+        requires "v is Old" bound=#true
+    }
+    action "load-one" environment=#true description="loads the value the other one changed" {
+        move from="Runs" to="HasOne"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+    action "save-first" environment=#true description="saves, and nothing was changed meanwhile" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is Old" bound=#true
+        effect instance="v" from="Old" to="One"
+    }
+    action "save-over" environment=#true description="saves over the change of the other one" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+    action "save-second" environment=#true description="saves the value with both changes" {
+        move from="HasOne" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+        effect instance="v" from="One" to="Both"
+    }
+}
+
+machine "InOneStep" {
+    state "Asked" initial=#true observe="waits until no script runs that must be alone"
+    state "Runs" observe="runs side by side with others"
+    state "Told" terminal=#true observe="its change is stored"
+    instance "b"
+
+    action "start" environment=#true description="gets the lock" {
+        move from="Asked" to="Runs"
+        roles "slop"
+        requires "a in (Asked, Told)" bound=#true
+    }
+    action "update-first" environment=#true description="changes the value in one step" {
+        move from="Runs" to="Told"
+        roles "slop"
+        requires "v is Old" bound=#true
+        effect instance="v" from="Old" to="One"
+    }
+    action "update-second" environment=#true description="changes the value in one step" {
+        move from="Runs" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+        effect instance="v" from="One" to="Both"
+    }
+}
+
+invariant "no-change-is-lost" "a is Told and b is Told => v is Both"
+
+variant "a-hidden-save-is-not-seen" expect="no-change-is-lost" description="the script counts as one that may run side by side, and starts while the other one runs" {
+    change "InTwoSteps.start" "requires" from="b in (Asked, Told)" to="b in (Asked, Runs, Told)"
+}
+
+variant "alone-only-among-its-own-kind" expect="no-change-is-lost" description="a script that changes the value in one step does not wait for one that must be alone" {
+    change "InOneStep.start" "requires" from="a in (Asked, Told)" to="a in (Asked, Runs, HasOld, HasOne, Told)"
+}
