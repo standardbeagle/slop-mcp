@@ -43,7 +43,7 @@ jobs:
         with:
           go-version: '1.25.0'
 
-      - name: Build binary
+      - name: Build binaries
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -53,16 +53,18 @@ jobs:
             EXT=".exe"
           fi
           mkdir -p dist
-          go build -tags mcp_go_client_oauth \
-            -ldflags="-s -w -X main.Version=${{ github.ref_name }}" \
-            -o dist/slop-mcp-${{ matrix.goos }}-${{ matrix.goarch }}${EXT} \
-            ./cmd/slop-mcp
+          for bin in slop-mcp memory-cli; do
+            go build -tags mcp_go_client_oauth \
+              -ldflags="-s -w -X main.Version=${{ github.ref_name }}" \
+              -o "dist/$bin-$GOOS-$GOARCH$EXT" \
+              "./cmd/$bin"
+          done
 
-      - name: Upload binary artifact
+      - name: Upload binaries artifact
         uses: actions/upload-artifact@v4
         with:
           name: slop-mcp-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/slop-mcp-*
+          path: dist/*
 
   upload-release-assets:
     name: Upload Release Assets
@@ -81,6 +83,18 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: |
+          files=()
+          for bin in slop-mcp memory-cli; do
+            for p in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64.exe windows-arm64.exe; do
+              test -s "$bin-$p"
+              files+=("$bin-$p")
+            done
+          done
+          sha256sum "${files[@]}" | tee SHA256SUMS
 
       - name: Upload to release
         uses: softprops/action-gh-release@v1
