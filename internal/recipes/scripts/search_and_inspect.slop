@@ -10,6 +10,6 @@ if query == none:
     query = ""
 
 matches = slop_search(query)
-names = map(matches, |m| m["name"] + " (" + m["category"] + ")")
+names = map(matches, (m) -> m["name"] + " (" + m["category"] + ")")
 
-emit(functions: matches, summary: join(names, "\n"), count: len(matches))
+emit(functions: matches, summary: join("\n", names), count: len(matches))

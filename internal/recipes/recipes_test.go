@@ -148,3 +148,13 @@ func TestRecipes_Run(t *testing.T) {
 		})
 	}
 }
+
+func TestTransformPipeline_DefaultData(t *testing.T) {
+	script, err := Load("transform_pipeline")
+	require.NoError(t, err)
+	rt := builtins.NewRuntime()
+	defer rt.Close()
+	builtins.RegisterSession(rt, builtins.NewSessionStore())
+	_, err = builtins.RunScriptContext(t.Context(), rt, script)
+	require.NoError(t, err)
+}

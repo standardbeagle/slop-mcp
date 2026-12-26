@@ -1,6 +1,7 @@
 package builtins
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/standardbeagle/slop/pkg/slop"
@@ -201,5 +202,39 @@ func TestSlopReferenceComplete(t *testing.T) {
 		if fn.Description == "" {
 			t.Errorf("function %s has empty description", fn.Name)
 		}
+	}
+}
+
+// Agents copy these examples, so each one that takes a function must run and
+// give the result written behind it.
+func TestSlopReference_FunctionExamplesRun(t *testing.T) {
+	ran := 0
+	for _, fn := range SlopReference {
+		if !strings.Contains(fn.Signature, "fn") && fn.Name != "join" {
+			continue
+		}
+		ran++
+		t.Run(fn.Name, func(t *testing.T) {
+			rt := NewRuntime()
+			defer rt.Close()
+			got, err := rt.Execute(fn.Example)
+			if err != nil {
+				t.Fatalf("%s: %v", fn.Example, err)
+			}
+			_, result, ok := strings.Cut(fn.Example, " # ")
+			if !ok {
+				return
+			}
+			want, err := rt.Execute(result)
+			if err != nil {
+				t.Fatalf("result %s: %v", result, err)
+			}
+			if got.String() != want.String() {
+				t.Errorf("%s gives %s", fn.Example, got)
+			}
+		})
+	}
+	if ran < 10 {
+		t.Errorf("only %d examples ran", ran)
 	}
 }
