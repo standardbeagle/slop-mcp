@@ -244,11 +244,6 @@ var SlopReference = []SlopFunction{
 	{Name: "log_warn", Category: "control", Signature: "log_warn(msg)", Description: "Logs warning message", Example: `log_warn("deprecated")`, Returns: "none"},
 	{Name: "log_error", Category: "control", Signature: "log_error(msg)", Description: "Logs error message", Example: `log_error("failed")`, Returns: "none"},
 
-	// Environment
-	{Name: "env_get", Category: "env", Signature: "env_get(name)", Description: "Gets environment variable", Example: `env_get("HOME")`, Returns: "string"},
-	{Name: "env_mode", Category: "env", Signature: "env_mode()", Description: "Returns execution mode", Example: `env_mode() # "production"`, Returns: "string"},
-	{Name: "env_debug", Category: "env", Signature: "env_debug()", Description: "Returns true if debug mode", Example: `env_debug()`, Returns: "bool"},
-
 	// Store (key-value)
 	{Name: "store_get", Category: "store", Signature: "store_get(key)", Description: "Gets value from store", Example: `store_get("mykey")`, Returns: "any"},
 	{Name: "store_set", Category: "store", Signature: "store_set(key, value)", Description: "Sets value in store", Example: `store_set("mykey", 42)`, Returns: "none"},
