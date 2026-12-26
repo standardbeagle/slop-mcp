@@ -9,5 +9,5 @@ for i in range(5):
         print("[health] " + str(health["status"]))
     counter = events.get_counter()
     print("[counter] " + counter)
-    sleep(2000)
+    sleep(2)
 print("Done.")

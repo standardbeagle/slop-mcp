@@ -2,7 +2,7 @@
 # Demonstrates persistent state with mem_save/mem_load for surviving restarts.
 # Parameters (set before loading):
 #   checks   - List of {mcp, tool, params, label} maps
-#   interval - Poll interval in milliseconds (default: 60000)
+#   interval - Poll interval in seconds (default: 60)
 #
 # Example usage:
 #   store_set("checks", [
@@ -17,7 +17,7 @@ if checks == none:
 
 interval = store_get("interval")
 if interval == none:
-    interval = 60000
+    interval = 60
 
 for _ in range(999999999):
     for check in checks:
