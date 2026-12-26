@@ -282,6 +282,7 @@ type Registry struct {
 	closeWait         time.Duration             // defaultCloseWait, shorter in tests
 	groupGrace        time.Duration             // defaultGroupGrace, shorter or longer in tests
 	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
+	dials             map[*dial]struct{}        // attempts to connect that are not over
 	pingTimeout       time.Duration             // DefaultHealthCheckTimeout, shorter in tests
 	headerWait        time.Duration             // defaultHeaderWait, shorter in tests
 	toolSettle        time.Duration             // defaultToolSettle, shorter in tests
@@ -296,6 +297,7 @@ func newRegistry(r *Registry) *Registry {
 	r.closeWait = defaultCloseWait
 	r.groupGrace = defaultGroupGrace
 	r.failed = make(map[*mcpConnection]string)
+	r.dials = make(map[*dial]struct{})
 	r.pingTimeout = DefaultHealthCheckTimeout
 	r.headerWait = defaultHeaderWait
 	r.toolSettle = defaultToolSettle
@@ -798,6 +800,12 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	// reconnect attempt counter across the state replacement -- it counts
 	// attempts since the last successful connect and is reset on success.
 	r.mu.Lock()
+	ctx, attempt, err := r.beginDial(ctx, cfg.Name)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	defer r.endDial(attempt)
 	prevAttempts := 0
 	before := mcpState{state: StateConfigured}
 	if s, ok := r.states[cfg.Name]; ok {
@@ -917,11 +925,13 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	// Connect
 	dialed := &dialedTransport{Transport: transport}
 	if command, ok := transport.(*mcp.CommandTransport); ok {
-		dialed.Transport = groupTransport{command, r.groupGrace}
+		dialed.Transport = groupTransport{command, r.groupGrace, attempt}
 	}
 	session, err := client.Connect(connectCtx, dialed, nil)
 	if err != nil {
-		dialed.abandon()
+		if dialed.conn != nil {
+			attempt.discard(dialed.conn.Close)
+		}
 		// Only a login leads out of StateNeedsAuth, so only a server that asked
 		// for one leads there.
 		if refused = creds.wantsLogin(err); refused != nil {
@@ -942,11 +952,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		// Nothing lists the tools again once the MCP is connected, so this session
 		// is of no use, or of less than the one it would replace. Closing it can
 		// hang as the listing did, and every later call to this MCP waits for us.
-		go func() {
-			if cerr := session.Close(); cerr != nil {
-				r.logger.Debug("closing session of an abandoned connect", "mcp_name", cfg.Name, "error", cerr)
-			}
-		}()
+		attempt.discard(session.Close)
 		return setError(fmt.Errorf("failed to connect to MCP %s: %w", cfg.Name, indexErr), StateError)
 	}
 	if keep {
@@ -984,7 +990,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		if cerr := session.Close(); cerr != nil {
 			r.logger.Debug("closing session after registry shutdown", "mcp_name", cfg.Name, "error", cerr)
 		}
-		return fmt.Errorf("registry is closed")
+		return errRegistryClosed
 	}
 	old := r.connections[cfg.Name]
 	conn := &mcpConnection{
@@ -2223,7 +2229,8 @@ func (r *Registry) createParameterError(mcpName, toolName, originalError string,
 // Close closes all MCP connections. The client may kill this process a few
 // seconds after it closes stdin, and one slow server can take 15 s to close, so
 // all sessions close at the same time: a server whose turn never comes would
-// stay behind. Nothing holds the registry lock while they do.
+// stay behind. Attempts to connect are given up, and their servers ended too.
+// Nothing holds the registry lock while they do.
 func (r *Registry) Close() error {
 	return r.closeWithin(20 * time.Second)
 }
@@ -2239,6 +2246,7 @@ func (r *Registry) closeWithin(limit time.Duration) error {
 	// refuse to install its session when it reaches the install critical section.
 	r.closed = true
 	closing := maps.Clone(r.failed)
+	dialing := maps.Clone(r.dials)
 	// Reflect teardown in state so post-Close Status/List do not report a
 	// healthy, connected registry.
 	for name, conn := range r.connections {
@@ -2254,6 +2262,9 @@ func (r *Registry) closeWithin(limit time.Duration) error {
 		conn *mcpConnection
 		err  error
 	}
+	for d := range dialing {
+		d.giveUp()
+	}
 	results := make(chan result, len(closing)) // room for the late ones
 	for conn := range closing {
 		conn.calls.stop()
@@ -2261,8 +2272,9 @@ func (r *Registry) closeWithin(limit time.Duration) error {
 	}
 
 	var errs []error
-	timeout := time.After(limit)
-	for len(closing) > 0 {
+	late, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	for len(closing) > 0 && late.Err() == nil {
 		select {
 		case res := <-results:
 			name := closing[res.conn]
@@ -2272,13 +2284,25 @@ func (r *Registry) closeWithin(limit time.Duration) error {
 				r.logger.Debug("error closing MCP", "mcp_name", name, "error", res.err)
 				errs = append(errs, fmt.Errorf("close MCP %s: %w", name, res.err))
 			}
-		case <-timeout:
-			for conn := range closing {
-				conn.kill() // or it outlives us
-			}
-			names := slices.Sorted(maps.Values(closing))
-			return errors.Join(append(errs, fmt.Errorf("still closing after %s: %s", limit, strings.Join(names, ", ")))...)
+		case <-late.Done():
 		}
+	}
+	// Whoever is left would outlive us.
+	for conn := range closing {
+		conn.kill()
+	}
+	names := slices.Collect(maps.Values(closing))
+	for d := range dialing {
+		select {
+		case <-d.over:
+		case <-late.Done():
+			d.kill()
+			names = append(names, d.name)
+		}
+	}
+	if len(names) > 0 {
+		slices.Sort(names)
+		errs = append(errs, fmt.Errorf("still closing after %s: %s", limit, strings.Join(names, ", ")))
 	}
 	return errors.Join(errs...)
 }

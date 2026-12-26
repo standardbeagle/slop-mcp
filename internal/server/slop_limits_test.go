@@ -34,13 +34,17 @@ func TestRunSlop_EndlessRecursionIsAnError(t *testing.T) {
 	}
 }
 
-// What scripts rely on, across versions of slop.
+// How assignments work since slop 0.4.0, and the functions it dropped that
+// slop-mcp keeps.
 func TestRunSlop_AssignmentsAndEnv(t *testing.T) {
 	t.Setenv("SLOP_LIMITS_TEST", "here")
 	s := mockServer(nil)
 	for script, want := range map[string]any{
 		"total = 0\nfor i in range(4):\n    total = total + i\ntotal": int64(6),
 		"n = 1\ndef add():\n    n += 1\nadd()\nn":                     int64(2),
+		"n = 1\ndef change():\n    n = 2\nchange()\nn":                int64(1),
+		"[1, {\"a\": 2}] == [1, {\"a\": 2}]":                          true,
+		"7.5 % 2":                                                     1.5,
 		`env_get("SLOP_LIMITS_TEST")`:                                 "here",
 		`env_get("SLOP_LIMITS_TEST_MISSING", "other")`:                "other",
 	} {
@@ -48,4 +52,6 @@ func TestRunSlop_AssignmentsAndEnv(t *testing.T) {
 		require.NoError(t, err, script)
 		require.EqualValues(t, want, got, script)
 	}
+	_, err := runScript(t, s, "for i in range(2):\n    if i == 0:\n        best = 10\n    last = best\nlast")
+	require.ErrorContains(t, err, "best", "a round does not see what the one before assigned")
 }

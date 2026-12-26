@@ -132,3 +132,24 @@ func TestClose_LeavesADaemonAlone(t *testing.T) {
 	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
 	receive(t, said, "the daemon is still there")
 }
+
+// A server that is still starting is in no connection yet, so Close has to know
+// of the attempt.
+func TestClose_EndsAServerThatIsStillConnecting(t *testing.T) {
+	r, _ := newTestRegistryWithCache(t)
+	r.groupGrace = 50 * time.Millisecond
+	cfg, said := withChild(t, "serve", "", deafChild)
+	cfg.Args[3] = "wc" // reads until its input ends, and answers nothing
+	r.SetConfigured(cfg)
+	connected := make(chan error, 1)
+	go func() { connected <- r.EnsureConnected(context.Background(), "srv") }()
+	require.Eventually(t, func() bool {
+		up, err := os.ReadFile(cfg.Env["UP"])
+		return err == nil && len(up) > 0
+	}, 20*time.Second, 10*time.Millisecond, "the server was not started")
+
+	require.NoError(t, r.Close())
+	require.Error(t, receive(t, connected, "the attempt goes on"))
+	receive(t, said, "the server's child is still there")
+	require.ErrorIs(t, r.EnsureConnected(context.Background(), "srv"), errRegistryClosed)
+}

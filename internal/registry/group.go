@@ -18,7 +18,8 @@ const defaultGroupGrace = 2 * time.Second
 // started, which for npx, uvx or sh -c is not the server itself.
 type groupTransport struct {
 	*mcp.CommandTransport
-	grace time.Duration
+	grace   time.Duration
+	attempt *dial
 }
 
 func (t groupTransport) Connect(ctx context.Context) (mcp.Connection, error) {
@@ -26,6 +27,7 @@ func (t groupTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	if err != nil {
 		return nil, err
 	}
+	t.attempt.command.Store(t.Command)
 	return &groupConnection{Connection: conn, cmd: t.Command, grace: t.grace}, nil
 }
 

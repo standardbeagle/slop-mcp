@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
@@ -71,8 +70,8 @@ func cmdRun(args []string) {
 	builtins.RegisterJWT(rt)
 	builtins.RegisterTemplate(rt)
 
-	// Cancel on SIGINT/SIGTERM as well as the timeout so Ctrl-C stops execution.
-	baseCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Cancel on a signal as well as the timeout so Ctrl-C stops execution.
+	baseCtx, stop := signal.NotifyContext(context.Background(), stopSignals()...)
 	defer stop()
 	ctx, cancel := context.WithTimeout(baseCtx, opts.timeout)
 	defer cancel()

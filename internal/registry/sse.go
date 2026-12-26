@@ -59,12 +59,3 @@ func (t *dialedTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	t.conn = conn
 	return conn, err
 }
-
-// abandon closes the connection of a session that could not be established. It
-// does not wait: closing an HTTP session sends a request the server may never
-// answer, and the caller holds the MCP's connect lock.
-func (t *dialedTransport) abandon() {
-	if t.conn != nil {
-		go func() { _ = t.conn.Close() }()
-	}
-}
