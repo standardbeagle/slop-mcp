@@ -146,11 +146,12 @@ func (r *Registry) failedConnections(name string) []*mcpConnection {
 	return conns
 }
 
-// kill ends a subprocess that the SDK has not come to killing: it cannot cancel
-// a call while the server does not read its input.
+// kill ends a subprocess that the SDK has not come to killing, and what it
+// started: the SDK cannot cancel a call while the server does not read its input.
 func (c *mcpConnection) kill() {
 	if command, ok := c.transport.(*mcp.CommandTransport); ok && command.Command.Process != nil {
 		_ = command.Command.Process.Kill()
+		killGroup(command.Command)
 	}
 }
 

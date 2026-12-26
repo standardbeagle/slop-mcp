@@ -1,0 +1,80 @@
+// Closing an MCP server that npx, uvx or sh -c started. The process slop-mcp knows is the wrapper; the
+// server or a helper is its child, and may not care for the end of its input.
+//
+// The protection: the server leads a process group. Once its first process is over, whoever is left in the
+// group is asked to end, and killed after groupGrace, before the close counts as done. Not modelled: a
+// daemon in a group of its own, which is meant to stay (TestClose_LeavesADaemonAlone), and Windows, which
+// has no process groups.
+//
+//   statewalk check models/races/server-children-race.kdl --variants
+//
+// The orders are forced in internal/registry/group_unix_test.go.
+model "server-children-race"
+fixture "wrapped-server"
+
+actor "slop" role="slop"
+
+machine "Wrapper" {
+    state "Running" initial=#true observe="the process slop-mcp started"
+    state "Gone" terminal=#true observe="exited or killed"
+    instance "w"
+
+    action "exit" environment=#true description="its input ended, or the SDK ended it" {
+        move from="Running" to="Gone"
+        roles "slop"
+        requires "c is Closing" bound=#true
+    }
+    action "crash" environment=#true description="it ends by itself; the connection is lost and gets closed" {
+        move from="Running" to="Gone"
+        roles "slop"
+        requires "c is Open" bound=#true
+        effect instance="c" from="Open" to="Closing"
+    }
+}
+
+machine "Child" {
+    state "Running" initial=#true observe="started by the wrapper, in its group"
+    state "Asked" observe="got SIGTERM"
+    state "Gone" terminal=#true observe="ended or killed"
+    instance "k"
+
+    action "exit" environment=#true description="it notices the end of its input, or does as asked" {
+        move from="Running" to="Gone"
+        move from="Asked" to="Gone"
+        roles "slop"
+        requires "c is Closing" bound=#true
+    }
+    action "ask" environment=#true description="SIGTERM to the group" {
+        move from="Running" to="Asked"
+        roles "slop"
+        requires "c is Closing and w is Gone" bound=#true
+    }
+    action "kill" environment=#true description="SIGKILL to the group after groupGrace" {
+        move from="Asked" to="Gone"
+        roles "slop"
+        requires "c is Closing" bound=#true
+    }
+}
+
+machine "Connection" {
+    state "Open" initial=#true observe="the MCP is connected"
+    state "Closing" observe="a disconnect, a shutdown or a lost connection"
+    state "Closed" terminal=#true observe="the caller goes on: a successor may start, or slop-mcp exits"
+    instance "c"
+
+    action "close" environment=#true description="the input of the server is closed" {
+        move from="Open" to="Closing"
+        roles "slop"
+    }
+    action "done" environment=#true description="groupConnection.Close returns" {
+        move from="Closing" to="Closed"
+        roles "slop"
+        requires "w is Gone and k is Gone" bound=#true
+    }
+}
+
+invariant "a-closed-server-leaves-nobody" "count(Connection, Closed) == 0 or count(Child, Gone) == 1"
+
+variant "only-the-wrapper-is-ended" expect="a-closed-server-leaves-nobody" description="the SDK alone: the close is done when its own process is over" {
+    change "Connection.done" "requires" from="w is Gone and k is Gone" to="w is Gone"
+}

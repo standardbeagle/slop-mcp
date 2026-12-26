@@ -280,6 +280,7 @@ type Registry struct {
 	reconnecting      map[string]bool           // MCPs with an in-flight auto-reconnect goroutine
 	metadataTimeout   time.Duration             // defaultMetadataTimeout, shorter in tests
 	closeWait         time.Duration             // defaultCloseWait, shorter in tests
+	groupGrace        time.Duration             // defaultGroupGrace, shorter or longer in tests
 	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
 	pingTimeout       time.Duration             // DefaultHealthCheckTimeout, shorter in tests
 	headerWait        time.Duration             // defaultHeaderWait, shorter in tests
@@ -293,6 +294,7 @@ func newRegistry(r *Registry) *Registry {
 	r.indexPtr.Store(buildIndex(nil, nil))
 	r.metadataTimeout = defaultMetadataTimeout
 	r.closeWait = defaultCloseWait
+	r.groupGrace = defaultGroupGrace
 	r.failed = make(map[*mcpConnection]string)
 	r.pingTimeout = DefaultHealthCheckTimeout
 	r.headerWait = defaultHeaderWait
@@ -879,6 +881,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		stderr = newStderrTail(cfg.Env, os.Environ(), cfg.Args)
 		cmd.Stderr = stderr
 		cmd.WaitDelay = stderrWaitDelay
+		leadGroup(cmd)
 		transport = &mcp.CommandTransport{
 			Command: cmd,
 		}
@@ -913,6 +916,9 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 
 	// Connect
 	dialed := &dialedTransport{Transport: transport}
+	if command, ok := transport.(*mcp.CommandTransport); ok {
+		dialed.Transport = groupTransport{command, r.groupGrace}
+	}
 	session, err := client.Connect(connectCtx, dialed, nil)
 	if err != nil {
 		dialed.abandon()
