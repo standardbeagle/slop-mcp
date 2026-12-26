@@ -28,7 +28,7 @@ func TestScriptStopped_EndsAStartingServer(t *testing.T) {
 		args []string
 		sig  syscall.Signal // 0: the script's own time limit
 	}{
-		"run, time limit":        {args: []string{"run", "--timeout=3s", "-e", "slow.tool()"}},
+		"run, time limit":        {args: []string{"run", "--timeout=6s", "-e", "slow.tool()"}},
 		"run, terminal closed":   {[]string{"run", "--timeout=60s", "-e", "slow.tool()"}, syscall.SIGHUP},
 		"monitor, asked to stop": {[]string{"monitor", "--timeout=60s", "-e", "slow.tool()"}, syscall.SIGTERM},
 	} {

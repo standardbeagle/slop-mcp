@@ -84,8 +84,9 @@ func cmdRun(args []string) {
 	// Execute script under the timeout/signal context.
 	result, err := builtins.RunScriptContext(ctx, rt, script)
 	if err != nil {
+		// First, as os.Exit runs no defers, and writing to a closed pipe ends us.
+		reg.Close()
 		fmt.Fprintf(os.Stderr, "Script execution error: %v\n", err)
-		reg.Close() // os.Exit runs no defers
 		os.Exit(1)
 	}
 

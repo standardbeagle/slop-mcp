@@ -800,7 +800,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	// reconnect attempt counter across the state replacement -- it counts
 	// attempts since the last successful connect and is reset on success.
 	r.mu.Lock()
-	ctx, attempt, err := r.beginDial(ctx, cfg.Name)
+	ctx, attempt, err := r.beginDial(ctx, cfg)
 	if err != nil {
 		r.mu.Unlock()
 		return err
@@ -2293,6 +2293,14 @@ func (r *Registry) closeWithin(limit time.Duration) error {
 	}
 	names := slices.Collect(maps.Values(closing))
 	for d := range dialing {
+		if !d.process {
+			continue // an HTTP server may take its time to hear that nobody waits
+		}
+		select {
+		case <-d.over:
+			continue // also if the limit is over by now
+		default:
+		}
 		select {
 		case <-d.over:
 		case <-late.Done():

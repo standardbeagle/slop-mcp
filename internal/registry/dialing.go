@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
+
+	"github.com/standardbeagle/slop-mcp/internal/config"
 )
 
 var errRegistryClosed = errors.New("registry is closed")
@@ -15,22 +17,28 @@ var errRegistryClosed = errors.New("registry is closed")
 // end it, or it stays behind.
 type dial struct {
 	name    string
+	process bool // the server is a process of ours; else there is nothing to end but the attempt
 	giveUp  context.CancelFunc
-	command atomic.Pointer[exec.Cmd] // the server's process, once it was started
+	command atomic.Pointer[exec.Cmd] // the server's process while its group is there
 	closing sync.WaitGroup           // what the attempt left to the background
 	over    chan struct{}            // closed when nothing of a failed attempt runs any more
 }
 
 // beginDial registers an attempt, which ends with ctx or when the registry is
 // closed. Callers hold r.mu.
-func (r *Registry) beginDial(ctx context.Context, name string) (context.Context, *dial, error) {
+func (r *Registry) beginDial(ctx context.Context, cfg config.MCPConfig) (context.Context, *dial, error) {
 	if r.closed {
 		return nil, nil, errRegistryClosed
 	}
 	ctx, giveUp := context.WithCancel(ctx)
-	d := &dial{name: name, giveUp: giveUp, over: make(chan struct{})}
+	d := &dial{name: cfg.Name, process: isCommand(cfg), giveUp: giveUp, over: make(chan struct{})}
 	r.dials[d] = struct{}{}
 	return ctx, d, nil
+}
+
+// isCommand tells whether slop-mcp starts the server itself.
+func isCommand(cfg config.MCPConfig) bool {
+	return cfg.Type == "" || cfg.Type == "command" || cfg.Type == "stdio"
 }
 
 // endDial does not wait for what the attempt left to the background.
@@ -49,7 +57,7 @@ func (r *Registry) endDial(d *dial) {
 // as part of the attempt: an HTTP server may never answer the end of its
 // session, and nothing of it runs here.
 func (d *dial) discard(closeSession func() error) {
-	if d.command.Load() == nil {
+	if !d.process {
 		go func() { _ = closeSession() }()
 		return
 	}

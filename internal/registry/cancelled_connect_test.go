@@ -184,3 +184,29 @@ func TestConnect_DeadlineIsAFailure(t *testing.T) {
 	require.Error(t, r.connectLocked(ctx, cfg))
 	assert.Equal(t, StateError, r.GetState("srv"))
 }
+
+// There is no process to end, so Close does not wait for a server on the
+// network to hear that nobody waits for it any more.
+func TestClose_DoesNotWaitForAnHTTPServerThatIsConnecting(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	asked, testOver := make(chan struct{}, 16), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		asked <- struct{}{}
+		<-testOver // answers nothing, not even the end of the session
+	}))
+	t.Cleanup(srv.Close)
+	r, _ := newTestRegistryWithCache(t)
+	r.SetConfigured(config.MCPConfig{Name: "srv", Type: "http", URL: srv.URL, Timeout: "20s"})
+	connected := make(chan error, 1)
+	go func() { connected <- r.EnsureConnected(context.Background(), "srv") }()
+	receive(t, asked, "the server was not asked")
+
+	require.NoError(t, r.Close())
+	select {
+	case <-connected:
+		t.Error("the attempt was over before Close returned, so this shows nothing")
+	default:
+	}
+	close(testOver)
+	require.Error(t, receive(t, connected, "the attempt goes on"))
+}

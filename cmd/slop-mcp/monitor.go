@@ -103,8 +103,9 @@ func cmdMonitor(args []string) {
 		if ctx.Err() != nil {
 			return
 		}
+		// First, as os.Exit runs no defers, and writing to a closed pipe ends us.
+		reg.Close()
 		fmt.Fprintf(os.Stderr, "Monitor script error: %v\n", err)
-		reg.Close() // os.Exit runs no defers
 		os.Exit(1)
 	}
 }

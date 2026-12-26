@@ -15,22 +15,28 @@ actor "slop" role="slop"
 
 machine "Server" {
     state "NotStarted" initial=#true terminal=#true observe="no process"
+    state "Dialing" observe="the attempt is registered; no process yet"
     state "Starting" observe="its process runs; the handshake is not over"
     state "Connected" observe="its session is in the registry"
     state "Gone" terminal=#true observe="its process group is over"
     instance "s"
 
-    action "start" environment=#true description="a call dials it, unless the registry is closed" {
-        move from="NotStarted" to="Starting"
+    action "dial" environment=#true description="a call needs it; a closed registry refuses" {
+        move from="NotStarted" to="Dialing"
         roles "slop"
         requires "p is Running" bound=#true
+    }
+    action "start" environment=#true description="its process starts, even if the attempt was given up a moment ago" {
+        move from="Dialing" to="Starting"
+        roles "slop"
+        requires "p in (Running, Closing)" bound=#true
     }
     action "answer" environment=#true description="the handshake is over; the session is kept" {
         move from="Starting" to="Connected"
         roles "slop"
         requires "p is Running" bound=#true
     }
-    action "end" environment=#true description="the attempt or the session is closed, with its group" {
+    action "end" environment=#true description="the attempt or the session is closed, with its group; also a handshake that is over too late" {
         move from="Starting" to="Gone"
         move from="Connected" to="Gone"
         roles "slop"
@@ -58,5 +64,5 @@ machine "Process" {
 invariant "nobody-stays-behind" "count(Process, Exited) == 0 or (count(Server, Starting) == 0 and count(Server, Connected) == 0)"
 
 variant "close-knows-only-connections" expect="nobody-stays-behind" description="an attempt to connect is not waited for" {
-    change "Process.exit" "requires" from="s in (NotStarted, Gone)" to="s in (NotStarted, Starting, Gone)"
+    change "Process.exit" "requires" from="s in (NotStarted, Gone)" to="s in (NotStarted, Dialing, Starting, Gone)"
 }

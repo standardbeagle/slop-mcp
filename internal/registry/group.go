@@ -28,18 +28,22 @@ func (t groupTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 		return nil, err
 	}
 	t.attempt.command.Store(t.Command)
-	return &groupConnection{Connection: conn, cmd: t.Command, grace: t.grace}, nil
+	return &groupConnection{Connection: conn, cmd: t.Command, grace: t.grace, attempt: t.attempt}, nil
 }
 
 type groupConnection struct {
 	mcp.Connection
-	cmd   *exec.Cmd
-	grace time.Duration
-	end   sync.Once // later the group's number may be another's
+	cmd     *exec.Cmd
+	grace   time.Duration
+	attempt *dial
+	end     sync.Once // later the group's number may be another's
 }
 
 func (c *groupConnection) Close() error {
 	err := c.Connection.Close()
-	c.end.Do(func() { endGroup(c.cmd, c.grace) })
+	c.end.Do(func() {
+		endGroup(c.cmd, c.grace)
+		c.attempt.command.Store(nil)
+	})
 	return err
 }
