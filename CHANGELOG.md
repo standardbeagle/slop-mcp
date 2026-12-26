@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`mem_update(bank, key, fn, default)` and `store_update(key, fn, default)` change a stored value in one step.** With `mem_load` and `mem_save`, two sessions that change the same value at the same time lose one of the changes without a word, as each has a slop-mcp process of its own. `mem_update("notes", "visits", (n) -> n + 1, 0)` counts every visit. The function runs again if the value was changed meanwhile, so it should only compute.
 
+### Changed
+
+- **Scripts run side by side.** One script ran at a time in a slop-mcp process, so one that waited for a slow server held up every other `run_slop` call and custom tool. Only a script that uses `store_set`, `store_delete`, `mem_save` or `mem_delete`, that renders a template, or that calls `store_update` or `mem_update` beside any other store or memory function, still runs alone: between its load and its save no other script may change the value. A script whose only such call is one `store_update` or `mem_update` need not wait. A script that reads several stored values can now see a change that another one makes between two reads.
+
 ### Fixed
 
 - **Stored numbers keep their digits.** Every save into a memory bank wrote the whole bank anew and rounded the integers above 2^53 in all its entries, such as IDs, also in those it did not touch. `mem_load`, `mem_search` and `memory-cli` gave them rounded too. Scripts get signed 64-bit integers exactly; a longer one stays as it is in the file until a script itself saves it. A number that is already rounded in the file stays so: save it again.

@@ -375,17 +375,17 @@ func (s *Server) handleRunSlop(
 		script = string(data)
 	}
 
-	// One script runs at a time (see builtins.slopExecMu). The lock is released
+	// Some scripts must run alone (see builtins.LockScript). The lock is released
 	// exactly once by executeSlopWithContext's worker when execution truly ends
 	// (which, on timeout, may be after this handler has already returned).
-	execCtx, cancel, relOnce, err := beginSlopExec(ctx)
+	execCtx, cancel, relOnce, err := beginSlopExec(ctx, script)
 	if err != nil {
 		return nil, RunSlopOutput{}, err
 	}
 	defer cancel()
 	// Until the runtime is handed to executeSlopWithContext (whose worker owns
 	// the release), a panic in construction or arg binding must still release
-	// the exec lock, or every future execution would deadlock process-wide.
+	// the script lock, or it would hold up other scripts forever.
 	handedOff := false
 	defer func() {
 		if !handedOff {

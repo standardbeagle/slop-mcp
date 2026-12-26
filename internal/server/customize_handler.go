@@ -330,7 +330,7 @@ func (s *Server) staleStatus(key, storedHash string) (string, string, map[string
 	return staleStatusFresh, "", nil
 }
 
-func (s *Server) customizeDefineCustom(ctx context.Context, in CustomizeToolsInput) (*mcp.CallToolResult, customizeToolsOutput, error) {
+func (s *Server) customizeDefineCustom(_ context.Context, in CustomizeToolsInput) (*mcp.CallToolResult, customizeToolsOutput, error) {
 	if in.Name == "" {
 		return nil, customizeToolsOutput{}, fmt.Errorf("name is required for define_custom")
 	}
@@ -361,17 +361,10 @@ func (s *Server) customizeDefineCustom(ctx context.Context, in CustomizeToolsInp
 
 	// Syntax-check the body now, while the defining context is present, instead
 	// of deferring the error to the first execution of the custom tool.
-	// It waits its turn like every script (see builtins.slopExecMu).
-	if err := builtins.LockSlopExec(ctx); err != nil {
-		return nil, customizeToolsOutput{}, err
-	}
-	if err := func() error {
-		defer builtins.UnlockSlopExec()
-		syntaxRT := builtins.NewRuntime()
-		defer syntaxRT.Close()
-		_, perr := syntaxRT.Parse(in.Body)
-		return perr
-	}(); err != nil {
+	// Parsing runs nothing, so it does not wait for other scripts.
+	syntaxRT := builtins.NewRuntime()
+	defer syntaxRT.Close()
+	if _, err := syntaxRT.Parse(in.Body); err != nil {
 		return nil, customizeToolsOutput{}, fmt.Errorf("body has SLOP syntax errors: %w", err)
 	}
 
