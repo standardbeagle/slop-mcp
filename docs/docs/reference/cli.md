@@ -254,14 +254,16 @@ Examples:
 Execute a SLOP script:
 
 ```bash
-slop-mcp run <script> [params...]
+slop-mcp run <script.slop>
+slop-mcp run -e '<script>'
 
 Options:
-  --dry-run        Show what would be executed
-  --verbose        Show detailed output
+  -e '<script>'      Execute an inline script
+  --json             Output as JSON
+  --timeout <value>  Seconds, or a duration like "30s" or "5m" (default: 300)
 
 Example:
-  slop-mcp run scripts/deploy.slop VERSION=1.2.3
+  slop-mcp run scripts/deploy.slop --timeout 5m
 ```
 
 ### version

@@ -17,14 +17,14 @@ Analyze your codebase with LCI, persist the results, and generate an architectur
 symbols = lci.search(query: "type struct interface", language: "go")
 
 # Group by package
-by_package = group_by(symbols, |s| s["package"])
+by_package = group_by(symbols, (s) -> s["package"])
 
 # Build a summary per package
 summary = []
 for pkg in keys(by_package) {
     items = by_package[pkg]
-    structs = filter(items, |s| contains(s["kind"], "struct"))
-    interfaces = filter(items, |s| contains(s["kind"], "interface"))
+    structs = filter(items, (s) -> contains(s["kind"], "struct"))
+    interfaces = filter(items, (s) -> contains(s["kind"], "interface"))
     summary = append(summary, {
         "package": pkg,
         "structs": len(structs),
@@ -37,8 +37,8 @@ mem_save("codebase", "architecture", summary,
     description: "Package-level struct/interface counts")
 
 # Generate architecture chart
-labels = map(summary, |s| s["package"])
-struct_counts = map(summary, |s| s["structs"])
+labels = map(summary, (s) -> s["package"])
+struct_counts = map(summary, (s) -> s["structs"])
 
 banana.generate_chart(
     type: "bar",
@@ -63,15 +63,15 @@ components = file["document"]["children"]
 
 # Transform into design tokens
 colors = components
-    | filter(|c| startswith(c["name"], "Colors/"))
-    | map(|c| {
+    | filter((c) -> startswith(c["name"], "Colors/"))
+    | map((c) -> {
         "name": replace(c["name"], "Colors/", ""),
         "hex": c["fills"][0]["color"]
     })
 
 typography = components
-    | filter(|c| startswith(c["name"], "Typography/"))
-    | map(|c| {
+    | filter((c) -> startswith(c["name"], "Typography/"))
+    | map((c) -> {
         "name": replace(c["name"], "Typography/", ""),
         "size": c["style"]["fontSize"],
         "family": c["style"]["fontFamily"]
@@ -117,16 +117,16 @@ prs = github.list_pull_requests(
     sort: "updated",
     direction: "desc"
 )
-merged = prs | filter(|p| p["merged_at"] != none)
+merged = prs | filter((p) -> p["merged_at"] != none)
 
 # Fetch sprint data from Linear
 sprint = linear.get_active_cycle(team: "engineering")
 completed = sprint["issues"]
-    | filter(|i| i["state"]["name"] == "Done")
+    | filter((i) -> i["state"]["name"] == "Done")
 
 # Build summary
 pr_authors = merged
-    | map(|p| p["user"]["login"])
+    | map((p) -> p["user"]["login"])
     | unique()
 
 summary = {
@@ -140,8 +140,8 @@ summary = {
 banana.generate_chart(
     type: "line",
     title: "Sprint Velocity",
-    labels: map(summary["velocity"], |v| v["day"]),
-    data: map(summary["velocity"], |v| v["scope"])
+    labels: map(summary["velocity"], (v) -> v["day"]),
+    data: map(summary["velocity"], (v) -> v["scope"])
 )
 
 # Email the digest
