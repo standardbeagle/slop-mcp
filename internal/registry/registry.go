@@ -459,8 +459,9 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 	loaded := 0
 	changed := false
 	for name, mcpCfg := range cfg.MCPs {
-		// Skip dynamic MCPs -- they must always connect fresh
-		if mcpCfg.Dynamic {
+		// Skip dynamic MCPs -- they must always connect fresh. So must one with an
+		// invalid setting: the attempt puts its error into the server list.
+		if mcpCfg.Dynamic || mcpCfg.Validate() != nil {
 			continue
 		}
 
@@ -842,6 +843,10 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		}
 		r.mu.Unlock()
 		return err
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return setError(err, StateError)
 	}
 
 	// Taken before the start: the server may be upgraded while this one runs, and

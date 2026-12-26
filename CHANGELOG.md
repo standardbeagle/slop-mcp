@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **New tools of a remote, `npx` or `uvx` server are found within a day.** The tool cache had no maximum age, and only a local binary shows that it was upgraded, so such a server's old list stayed until something connected to it. At startup a list older than 24 hours is now read again in the background. The old one is served meanwhile, and kept if the server does not answer.
+- **An invalid `timeout` or `health_check_interval` stops its own server only, and the server list says why.** A bad interval kept slop-mcp from starting at all. A bad timeout, such as `"30"` without a unit, was ignored without a word and the default used: a server with one does not connect now until the value is corrected, for example to `"30s"`.
 
 ## [0.16.0] - 2026-12-25
 

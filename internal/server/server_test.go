@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
+	"github.com/standardbeagle/slop-mcp/internal/cache"
 	"github.com/standardbeagle/slop-mcp/internal/cli"
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/standardbeagle/slop-mcp/internal/logging"
@@ -18,10 +20,9 @@ import (
 
 func TestHealthCheckInterval(t *testing.T) {
 	tests := []struct {
-		name    string
-		cfg     *config.Config
-		want    string
-		wantErr string
+		name string
+		cfg  *config.Config
+		want string
 	}{
 		{
 			name: "nil config",
@@ -54,44 +55,46 @@ func TestHealthCheckInterval(t *testing.T) {
 			want: "15s",
 		},
 		{
-			name: "invalid interval",
+			name: "invalid intervals are left out",
 			cfg: configWithHealthIntervals(map[string]string{
 				"a": "bad",
+				"b": "-1s",
+				"c": "30s",
 			}),
-			wantErr: "invalid health_check_interval",
-		},
-		{
-			name: "negative interval",
-			cfg: configWithHealthIntervals(map[string]string{
-				"a": "-1s",
-			}),
-			wantErr: "must be positive",
+			want: "30s",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := healthCheckInterval(tt.cfg)
-			if tt.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, healthCheckInterval(tt.cfg))
 		})
 	}
 }
 
-func TestServerStartRejectsInvalidHealthCheckInterval(t *testing.T) {
-	s := newServerForStartTest(configWithHealthIntervals(map[string]string{
-		"bad-mcp": "not-a-duration",
-	}))
+// One bad entry stops its own server only, and the server list says why.
+func TestServerStart_AnInvalidSettingStopsOnlyItsServer(t *testing.T) {
+	cfg := configWithHealthIntervals(map[string]string{"bad-interval": "not-a-duration", "other": ""})
+	cfg.MCPs["bad-timeout"] = config.MCPConfig{Name: "bad-timeout", Type: "stdio", Command: "example", Timeout: "30"}
+	s := newServerForStartTest(cfg)
+	s.registry = registry.NewWithCache(logging.Default(), cache.NewStoreWithPath(filepath.Join(t.TempDir(), "tools.json")))
+	defer s.Close()
+	require.NoError(t, s.Start(context.Background()))
 
-	err := s.Start(context.Background())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid health_check_interval")
-	assert.Empty(t, s.registry.Status())
+	errors := func() map[string]string {
+		found := map[string]string{}
+		for _, status := range s.registry.Status() {
+			if status.State == registry.StateError {
+				found[status.Name] = status.Error
+			}
+		}
+		return found
+	}
+	require.Eventually(t, func() bool { return len(errors()) == 3 }, 10*time.Second, 10*time.Millisecond)
+	got := errors()
+	assert.Contains(t, got["bad-interval"], `invalid health_check_interval "not-a-duration"`)
+	assert.Contains(t, got["bad-timeout"], `invalid timeout "30"`)
+	assert.NotContains(t, got["other"], "invalid", "it was tried; there is no such program")
 }
 
 func TestOpenOverrideStoreHonorsXDGConfigHome(t *testing.T) {

@@ -153,10 +153,7 @@ func NewFromConfig(cfg *config.Config) (*Server, error) {
 // MCP connections are established asynchronously.
 // Cached MCPs are loaded from disk immediately and lazy-connect on demand.
 func (s *Server) Start(ctx context.Context) error {
-	interval, err := healthCheckInterval(s.config)
-	if err != nil {
-		return err
-	}
+	interval := healthCheckInterval(s.config)
 
 	// Register all configured MCPs first (so status shows them immediately)
 	for _, cfg := range s.config.MCPs {
@@ -191,32 +188,27 @@ func (s *Server) Start(ctx context.Context) error {
 	return nil
 }
 
-func healthCheckInterval(cfg *config.Config) (string, error) {
+// healthCheckInterval returns the shortest interval of the config, "" if there is
+// none. An invalid one is left out: its MCP does not connect (see Validate).
+func healthCheckInterval(cfg *config.Config) string {
 	if cfg == nil {
-		return "", nil
+		return ""
 	}
 
 	var shortest time.Duration
-	for name, mcpCfg := range cfg.MCPs {
-		raw := mcpCfg.HealthCheckInterval
-		if raw == "" || raw == "0" {
+	for _, mcpCfg := range cfg.MCPs {
+		interval, err := time.ParseDuration(mcpCfg.HealthCheckInterval)
+		if err != nil || interval <= 0 {
 			continue
-		}
-		interval, err := time.ParseDuration(raw)
-		if err != nil {
-			return "", fmt.Errorf("invalid health_check_interval for MCP %s: %w", name, err)
-		}
-		if interval <= 0 {
-			return "", fmt.Errorf("invalid health_check_interval for MCP %s: must be positive", name)
 		}
 		if shortest == 0 || interval < shortest {
 			shortest = interval
 		}
 	}
 	if shortest == 0 {
-		return "", nil
+		return ""
 	}
-	return shortest.String(), nil
+	return shortest.String()
 }
 
 // loadCLITools loads CLI tool definitions from standard directories.
