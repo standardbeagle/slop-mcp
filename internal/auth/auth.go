@@ -318,7 +318,7 @@ const loginTimeout = 5 * time.Minute
 // it can hold anything, and the command is there to be pasted into a shell.
 func (f *OAuthFlow) noAnswer(why error) error {
 	return fmt.Errorf("no answer from the browser for MCP %q (%w). If none opened, run `slop-mcp mcp auth login NAME` with its name "+
-		"in a terminal on this machine, which prints the sign-in URL, and then reconnect the MCP. "+
+		"in a terminal on this machine, which prints the sign-in URL, and then call the MCP again. "+
 		"That command only knows MCPs from a config file: add one that was registered in memory with `slop-mcp mcp add` first", f.ServerName, why)
 }
 
