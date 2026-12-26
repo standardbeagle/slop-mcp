@@ -1,6 +1,7 @@
 package builtins
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -105,6 +106,9 @@ func TestUpdate_KeepsTheChangeMadeWhileItComputes(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, float64(11), number(t, got))
 		assert.Equal(t, 2, calls)
+		got, err = other.Execute(load)
+		require.NoError(t, err)
+		assert.Equal(t, float64(11), number(t, got), "stored")
 	})
 }
 
@@ -128,8 +132,42 @@ func TestUpdate_GivesTheFunctionACopy(t *testing.T) {
 			require.NoError(t, err, name)
 			assert.Len(t, got.(*slop.ListValue).Elements, want, name)
 			assert.Empty(t, absent.Elements, name)
+			// Nor may a change to what the update returned reach the store.
+			_, err = add(got)
+			require.NoError(t, err)
 		}
 	}
+	// A function that fails after it changed its value has changed nothing.
+	_, err := session.update("key", absent, func(v slop.Value) (slop.Value, error) {
+		_, _ = add(v)
+		return nil, errors.New("no")
+	})
+	require.Error(t, err)
+	assert.Len(t, session.data["key"].(*slop.ListValue).Elements, 2)
+}
+
+func TestUpdate_CountsOnFrom2To53(t *testing.T) {
+	updateStores(t, func(t *testing.T, newRuntime func() *slop.Runtime, update, load, save string) {
+		rt := newRuntime()
+		defer rt.Close()
+		_, err := rt.Execute(save + "9007199254740991)\nfor i in range(3):\n    " + update + `(n) -> n + 1)`)
+		require.NoError(t, err)
+		got, err := rt.Execute(load)
+		require.NoError(t, err)
+		assert.Equal(t, int64(9007199254740994), slop.ValueToGo(got))
+	})
+}
+
+func TestUpdate_ReturnsWhatItStored(t *testing.T) {
+	updateStores(t, func(t *testing.T, newRuntime func() *slop.Runtime, update, load, save string) {
+		rt := newRuntime()
+		defer rt.Close()
+		returned, err := rt.Execute(update + `(n) -> set([1]))`)
+		require.NoError(t, err)
+		stored, err := rt.Execute(load)
+		require.NoError(t, err)
+		assert.Equal(t, stored, returned)
+	})
 }
 
 func TestUpdate_GivesUpWhenOthersNeverStop(t *testing.T) {

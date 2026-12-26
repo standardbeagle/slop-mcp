@@ -308,7 +308,7 @@ func TestWriteKeepsTheDigitsOfEveryEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, digits := range []string{"9007199254740993", "123456789012345678901234567890"} {
+	for _, digits := range []string{`"id": 9007199254740993`, `"value": 123456789012345678901234567890`} {
 		if !strings.Contains(string(data), digits) {
 			t.Errorf("the bank lost %s:\n%s", digits, data)
 		}

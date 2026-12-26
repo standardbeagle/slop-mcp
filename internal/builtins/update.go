@@ -27,6 +27,9 @@ func updateValue[T any](load func() (T, slop.Value, error), compute func(slop.Va
 		if err != nil {
 			return nil, err
 		}
+		// What is stored is data: a set, for example, becomes its text. Return that
+		// too, not what the function gave.
+		value = copyValue(value)
 		stored, err := store(seen, value)
 		if err != nil {
 			return nil, err

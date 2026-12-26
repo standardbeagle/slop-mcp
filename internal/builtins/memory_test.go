@@ -450,7 +450,7 @@ mem_delete("ids", "other")`)
 
 	data, err := os.ReadFile(store.bankPath("ids"))
 	require.NoError(t, err)
-	for _, digits := range []string{"9007199254740993", "9007199254740995", "123456789012345678901234567890"} {
+	for _, digits := range []string{`"id": 9007199254740993`, `"max": 9007199254740995`, `"value": 123456789012345678901234567890`} {
 		assert.Contains(t, string(data), digits)
 	}
 
