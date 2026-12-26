@@ -209,7 +209,7 @@ func TestSlopReferenceComplete(t *testing.T) {
 // Agents copy these examples, so each one with a result behind it must run and
 // give that result.
 func TestSlopReference_ExamplesGiveTheirResult(t *testing.T) {
-	varies := map[string]bool{"generator": true, "time": true, "env": true}
+	varies := map[string]bool{"generator": true, "time": true}
 	ran := 0
 	for _, fn := range SlopReference {
 		call, result, ok := strings.Cut(fn.Example, " # ")

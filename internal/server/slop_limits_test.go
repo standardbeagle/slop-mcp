@@ -34,10 +34,8 @@ func TestRunSlop_EndlessRecursionIsAnError(t *testing.T) {
 	}
 }
 
-// How assignments work since slop 0.4.0, and the functions it dropped that
-// slop-mcp keeps.
-func TestRunSlop_AssignmentsAndEnv(t *testing.T) {
-	t.Setenv("SLOP_LIMITS_TEST", "here")
+// What scripts rely on, across versions of slop.
+func TestRunSlop_Assignments(t *testing.T) {
 	s := mockServer(nil)
 	for script, want := range map[string]any{
 		"total = 0\nfor i in range(4):\n    total = total + i\ntotal": int64(6),
@@ -45,8 +43,6 @@ func TestRunSlop_AssignmentsAndEnv(t *testing.T) {
 		"n = 1\ndef change():\n    n = 2\nchange()\nn":                int64(1),
 		"[1, {\"a\": 2}] == [1, {\"a\": 2}]":                          true,
 		"7.5 % 2":                                                     1.5,
-		`env_get("SLOP_LIMITS_TEST")`:                                 "here",
-		`env_get("SLOP_LIMITS_TEST_MISSING", "other")`:                "other",
 	} {
 		got, err := runScript(t, s, script)
 		require.NoError(t, err, script)
@@ -54,4 +50,18 @@ func TestRunSlop_AssignmentsAndEnv(t *testing.T) {
 	}
 	_, err := runScript(t, s, "for i in range(2):\n    if i == 0:\n        best = 10\n    last = best\nlast")
 	require.ErrorContains(t, err, "best", "a round does not see what the one before assigned")
+}
+
+func TestRunSlop_NoEnvironment(t *testing.T) {
+	t.Setenv("SLOP_LIMITS_TEST", "from-the-environment")
+	s := mockServer(nil)
+	for _, script := range []string{
+		`env_get("SLOP_LIMITS_TEST")`, `env_get("SLOP_LIMITS_TEST", "other")`, "env_mode()", "env_debug()",
+	} {
+		got, err := runScript(t, s, script)
+		require.ErrorContains(t, err, "was removed", script)
+		require.ErrorContains(t, err, "as an argument", script)
+		require.NotContains(t, err.Error(), "from-the-environment")
+		require.Nil(t, got, script)
+	}
 }

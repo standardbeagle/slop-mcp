@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: scripts no longer see the program's environment.** `env_get`, `env_mode` and `env_debug` are gone; a call says so. Pass the value to the script or custom tool as an argument. A key for an MCP server belongs in that server's configuration.
 - **SLOP 0.4.0.** `x = 1` inside a function sets a variable of that function; it changed one of the same name outside it before. `x += 1` still changes the outer one. The limit of 100,000 iterations per script counts the items of `map`, `filter` and list comprehensions too. `for` with `parallel` is refused; it ran one after another before. Each round of a `for` loop has variables of its own: set one before the loop if the next round needs it. Lists, maps and sets are equal if their content is; two separate ones never were. `%` and `**` calculate with decimals: `7.5 % 2` is 1.5, not 1.
 
 ## [0.16.0] - 2026-12-25
