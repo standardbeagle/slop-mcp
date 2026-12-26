@@ -154,7 +154,7 @@ for _ in range(999999999):
     health = myapi.get_health()
     if changed("health", health):
         print("health changed: " + str(health))
-    sleep(30000)
+    sleep(30)
 ```
 
 This prevents flooding the monitor with unchanged state on every poll cycle.
@@ -173,7 +173,7 @@ for _ in range(999999999):
         print("new deploy: " + str(deploy["version"]))
         last_id = deploy["id"]
         mem_save("monitor", "last_deploy_id", last_id)
-    sleep(60000)
+    sleep(60)
 ```
 
 ### Multi-Source Polling
@@ -189,7 +189,7 @@ for _ in range(999999999):
     if changed("health", health["status"]):
         print("api health: " + str(health["status"]))
 
-    sleep(30000)
+    sleep(30)
 ```
 
 ## Combining Sources

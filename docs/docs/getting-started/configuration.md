@@ -202,5 +202,4 @@ mcp "my-mcp" {
 ## Next Steps
 
 - [Context Efficiency](/docs/concepts/context-efficiency) - How SLOP optimizes context usage
-- [Skills](/docs/concepts/skills) - Create reusable MCP workflows
 - [CLI Reference](/docs/reference/cli) - Full command documentation

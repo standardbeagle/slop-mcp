@@ -147,34 +147,6 @@ search_tools query="file"  # Returns ~5-10 tools, not all 393
 2. **Use MCP filter**: `search_tools mcp_name="math" query="*"`
 3. **Combine terms**: "file upload s3" narrows to exact matches
 
-## Skills: Zero Context Overhead
-
-Skills take this further by **completely removing tool schemas from context**:
-
-```bash
-# Traditional: tool schema in context for every call
-execute_tool mcp="math" tool="calculate" params={...}
-
-# Skill: just the invocation, SLOP handles the rest
-/calculate expression="100 * 1.15"
-```
-
-The skill definition lives in a file, not your context:
-
-```kdl
-// skills/calculate.kdl
-skill "calculate" {
-    description "Evaluate mathematical expressions"
-    mcp "math"
-    tool "calculate"
-    params {
-        expression "$expression"
-    }
-}
-```
-
-See [Skills](/docs/concepts/skills) for more.
-
 ## Measuring Your Savings
 
 SLOP tracks context efficiency:

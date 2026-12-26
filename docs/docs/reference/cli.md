@@ -26,7 +26,6 @@ Start the SLOP MCP server (for use with Claude Code):
 slop-mcp serve [options]
 
 Options:
-  --config, -c     Path to config file
   --port, -p       Port for HTTP transport (default: stdio)
 ```
 
@@ -96,7 +95,6 @@ Options:
   -l, --local      Remove from local config
   -p, --project    Remove from project config [default]
   -u, --user       Remove from user config
-  -a, --all        Remove from all configs
 ```
 
 #### mcp list
@@ -189,50 +187,6 @@ Output:
     dart - expires 2024-01-18
 ```
 
-### skill
-
-Manage skills.
-
-#### skill add
-
-Create a new skill:
-
-```bash
-slop-mcp skill add <name> [options]
-
-Options:
-  --mcp            Target MCP
-  --tool           Tool to invoke
-  --param          Parameter definition (can repeat)
-  --description    Skill description
-
-Example:
-  slop-mcp skill add calculate \
-    --mcp math-mcp \
-    --tool calculate \
-    --param "expression:Math expression to evaluate" \
-    --description "Evaluate mathematical expressions"
-```
-
-#### skill list
-
-List available skills:
-
-```bash
-slop-mcp skill list [options]
-
-Options:
-  --json           Output as JSON
-```
-
-#### skill remove
-
-Remove a skill:
-
-```bash
-slop-mcp skill remove <name>
-```
-
 ### monitor
 
 Run a SLOP script as a Claude Code Monitor event source. Each `print()` call in the script becomes a Monitor notification. Also watches for messages sent via `slop-mcp message`.
@@ -269,7 +223,7 @@ slop-mcp monitor -e '
       health = myapi.get_health()
       if changed("health", health):
           print("health: " + str(health))
-      sleep(30000)
+      sleep(30)
 '
 
 # Use with Claude Code Monitor tool
