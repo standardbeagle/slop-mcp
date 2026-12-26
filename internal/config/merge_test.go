@@ -939,7 +939,7 @@ func TestRemoveMCPFromFile(t *testing.T) {
 	cfg := NewConfig()
 	cfg.MCPs["keep"] = MCPConfig{Name: "keep", Type: "stdio", Command: "keep-cmd"}
 	cfg.MCPs["remove"] = MCPConfig{Name: "remove", Type: "stdio", Command: "remove-cmd"}
-	require.NoError(t, WriteConfigFile(configPath, cfg))
+	require.NoError(t, AddMCPConfigsToFile(configPath, cfg.MCPs))
 
 	// Remove one MCP
 	err := RemoveMCPFromFile(configPath, "remove")
@@ -959,7 +959,7 @@ func TestRemoveMCPFromFileReturnsErrorWhenMissing(t *testing.T) {
 
 	cfg := NewConfig()
 	cfg.MCPs["keep"] = MCPConfig{Name: "keep", Type: "stdio", Command: "keep-cmd"}
-	require.NoError(t, WriteConfigFile(configPath, cfg))
+	require.NoError(t, AddMCPConfigsToFile(configPath, cfg.MCPs))
 
 	err := RemoveMCPFromFile(configPath, "missing")
 	require.Error(t, err)
@@ -971,8 +971,8 @@ func TestRemoveMCPFromFileReturnsErrorWhenMissing(t *testing.T) {
 	assert.Contains(t, loaded.MCPs, "keep")
 }
 
-// TestWriteConfigFile tests writing config to file.
-func TestWriteConfigFile(t *testing.T) {
+// TestAddMCPConfigsToFile_CreatesDirectories tests writing a config to a new directory.
+func TestAddMCPConfigsToFile_CreatesDirectories(t *testing.T) {
 	tmpDir := t.TempDir()
 	subDir := filepath.Join(tmpDir, "sub", "dir")
 	configPath := filepath.Join(subDir, "config.kdl")
@@ -984,8 +984,7 @@ func TestWriteConfigFile(t *testing.T) {
 		Command: "test-cmd",
 	}
 
-	// WriteConfigFile should create directories if needed
-	err := WriteConfigFile(configPath, cfg)
+	err := AddMCPConfigsToFile(configPath, cfg.MCPs)
 	require.NoError(t, err)
 
 	// Verify file exists and is readable
