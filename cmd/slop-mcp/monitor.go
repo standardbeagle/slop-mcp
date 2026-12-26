@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
@@ -34,7 +33,7 @@ func cmdMonitor(args []string) {
 	defer cancel()
 
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigChan, stopSignals()...)
 	go func() {
 		<-sigChan
 		cancel()

@@ -879,6 +879,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		stderr = newStderrTail(cfg.Env, os.Environ(), cfg.Args)
 		cmd.Stderr = stderr
 		cmd.WaitDelay = stderrWaitDelay
+		leadGroup(cmd)
 		transport = &mcp.CommandTransport{
 			Command: cmd,
 		}
@@ -913,6 +914,9 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 
 	// Connect
 	dialed := &dialedTransport{Transport: transport}
+	if command, ok := transport.(*mcp.CommandTransport); ok {
+		dialed.Transport = groupTransport{command}
+	}
 	session, err := client.Connect(connectCtx, dialed, nil)
 	if err != nil {
 		dialed.abandon()
