@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Releases carry `memory-cli` and checksums.** `memory-cli` is built for the same six platforms as `slop-mcp`, and `SHA256SUMS` lists the checksum of every file. Until now `memory-cli` had to be built from a checkout. Check a download with `sha256sum --ignore-missing -c SHA256SUMS`.
+
 ## [0.18.0] - 2026-12-26
 
 ### Added
