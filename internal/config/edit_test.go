@@ -26,7 +26,7 @@ mcp "docs" {   // the team's
 }
 
 // needs a login
-mcp "remote" { url "https://example.com/mcp"; type "sse" } // slow
+mcp "remote" { url "https://example.com/mcp"; type "sse"; } // slow
 mcp "last" command="run" {
     env { "A" "1"; }
 }
@@ -64,7 +64,7 @@ func TestEditConfig_KeepsTheRestOfTheFile(t *testing.T) {
     env { "A" "1"; }
 }
 `
-	remoteLine := `mcp "remote" { url "https://example.com/mcp"; type "sse" } // slow
+	remoteLine := `mcp "remote" { url "https://example.com/mcp"; type "sse"; } // slow
 `
 	docs := handWritten[strings.Index(handWritten, `mcp "docs"`):strings.Index(handWritten, "/-mcp")]
 
@@ -79,7 +79,7 @@ func TestEditConfig_KeepsTheRestOfTheFile(t *testing.T) {
 		"add to an empty file":  {"", add(newMCP), newBlock},
 		"add after no newline":  {`mcp "a" { command "a"; } // why`, add(newMCP), `mcp "a" { command "a"; } // why` + "\n\n" + newBlock},
 		"replace": {handWritten, add(MCPConfig{Name: "remote", URL: "https://example.org"}), strings.Replace(handWritten,
-			`mcp "remote" { url "https://example.com/mcp"; type "sse" }`,
+			`mcp "remote" { url "https://example.com/mcp"; type "sse"; }`,
 			"mcp \"remote\" {\n    type \"http\"\n    url \"https://example.org\"\n}", 1)},
 		"remove with its line's comment": {handWritten, remove("remote"), strings.Replace(handWritten, remoteLine, "", 1)},
 		"remove the last":                {handWritten, remove("last"), strings.Replace(handWritten, lastLine, "", 1)},
