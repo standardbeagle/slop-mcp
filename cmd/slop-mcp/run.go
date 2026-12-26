@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strconv"
@@ -90,34 +91,43 @@ func cmdRun(args []string) {
 		os.Exit(1)
 	}
 
-	// Collect emitted values
-	rawEmitted := rt.Emitted()
-	emitted := make([]any, 0, len(rawEmitted))
-	for _, v := range rawEmitted {
-		emitted = append(emitted, convertValue(v))
+	if err := printRunOutput(os.Stdout, result, rt.Emitted(), opts.outputJSON); err != nil {
+		reg.Close()
+		fmt.Fprintf(os.Stderr, "Error writing the output: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// printRunOutput prints what a script returned and emitted. A script without a
+// result prints none, and "result": null as JSON.
+func printRunOutput(w io.Writer, result slop.Value, emittedValues []slop.Value, asJSON bool) error {
+	plainResult := plainValue(slop.ValueToGo(result))
+	emitted := make([]any, 0, len(emittedValues))
+	for _, v := range emittedValues {
+		emitted = append(emitted, plainValue(slop.ValueToGo(v)))
 	}
 
-	if opts.outputJSON {
-		output := map[string]any{
-			"result":  convertValue(result),
-			"emitted": emitted,
+	if asJSON {
+		pretty, err := json.MarshalIndent(map[string]any{"result": plainResult, "emitted": emitted}, "", "  ")
+		if err != nil {
+			return err
 		}
-		pretty, _ := json.MarshalIndent(output, "", "  ")
-		fmt.Println(string(pretty))
-	} else {
-		// Print result
-		if result != nil {
-			fmt.Println(formatAnyValue(result))
-		}
+		_, err = fmt.Fprintln(w, string(pretty))
+		return err
+	}
 
-		// Print emitted values
-		if len(emitted) > 0 {
-			fmt.Println("\nEmitted values:")
-			for i, v := range emitted {
-				fmt.Printf("  [%d] %s\n", i, formatAnyValue(v))
-			}
+	var out strings.Builder
+	if plainResult != nil {
+		fmt.Fprintln(&out, formatAnyValue(plainResult))
+	}
+	if len(emitted) > 0 {
+		fmt.Fprintln(&out, "\nEmitted values:")
+		for i, v := range emitted {
+			fmt.Fprintf(&out, "  [%d] %s\n", i, formatAnyValue(v))
 		}
 	}
+	_, err := io.WriteString(w, out.String())
+	return err
 }
 
 type runOptions struct {
@@ -209,33 +219,22 @@ func configuredRegistry(cfg *config.Config) *registry.Registry {
 	return reg
 }
 
-func convertValue(v any) any {
-	if v == nil {
-		return nil
-	}
-
-	// If it's already a basic type, return as-is
+// plainValue replaces the errors in a value of slop.ValueToGo by their text:
+// JSON writes a Go error as {}.
+func plainValue(v any) any {
 	switch val := v.(type) {
-	case bool, int, int64, float64, string:
-		return val
+	case error:
+		return val.Error()
 	case []any:
-		return val
+		for i, elem := range val {
+			val[i] = plainValue(elem)
+		}
 	case map[string]any:
-		return val
+		for k, elem := range val {
+			val[k] = plainValue(elem)
+		}
 	}
-
-	// Try to convert via JSON for complex types
-	data, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Sprintf("%v", v)
-	}
-
-	var result any
-	if err := json.Unmarshal(data, &result); err != nil {
-		return fmt.Sprintf("%v", v)
-	}
-
-	return result
+	return v
 }
 
 func formatAnyValue(v any) string {
@@ -277,12 +276,12 @@ MCPs are loaded from user, project, and local config files.
 
 Examples:
   slop-mcp run hello.slop              # Execute script file
-  slop-mcp run -e 'emit "hello"'       # Execute inline script
-  slop-mcp run -e 'call fs:list_files {path: "/tmp"}' --json
+  slop-mcp run -e 'emit("hello")'      # Execute inline script
+  slop-mcp run -e 'fs.list_files(path: "/tmp")' --json
 
 Notes:
   - An MCP is connected when the script first calls it
   - Script execution is standalone (no running server needed)
-  - Use 'emit' in scripts to output values
+  - Use emit(value) in scripts to output values
 `)
 }
