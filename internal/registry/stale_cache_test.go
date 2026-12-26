@@ -135,3 +135,32 @@ func TestConnectFromConfig_SlowServerDoesNotBlockOthers(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// Nothing but its age tells that the list of a server behind a URL, npx or uvx
+// may be out of date.
+func TestStaleCache_AnOldListIsRefreshed(t *testing.T) {
+	r, store := newTestRegistryWithCache(t)
+	defer r.Close()
+	conf := &config.Config{MCPs: map[string]config.MCPConfig{}}
+	for name, age := range map[string]time.Duration{"recent": time.Hour, "old": cache.MaxAge + time.Hour} {
+		cfg := fakeMCP(t, name, "serve", "")
+		conf.MCPs[name] = cfg
+		entry := &cache.CacheEntry{
+			ConfigHash: cache.ConfigHash(cfg), CommandStamp: cache.CommandStamp(cfg), EveryPage: true,
+			CachedAt: time.Now().Add(-age),
+			Tools:    []cache.CachedToolInfo{{Name: "old_tool", MCPName: name}},
+		}
+		require.True(t, entry.Matches(cfg))
+		require.NoError(t, store.SetEntry(name, entry))
+	}
+	require.Equal(t, 2, r.LoadCache(conf))
+	require.NoError(t, r.ConnectFromConfig(context.Background(), conf))
+
+	assert.Equal(t, []string{"new_tool"}, toolNames(r, "old"))
+	entry, err := store.GetEntry("old")
+	require.NoError(t, err)
+	assert.False(t, entry.Expired(time.Now()), "the new list is good for another day")
+
+	assert.Equal(t, []string{"old_tool"}, toolNames(r, "recent"))
+	assert.Equal(t, StateCached, r.GetState("recent"), "a recent list starts no server")
+}

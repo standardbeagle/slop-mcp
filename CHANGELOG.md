@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **New tools of a remote, `npx` or `uvx` server are found within a day.** The tool cache had no maximum age, and only a local binary shows that it was upgraded, so such a server's old list stayed until something connected to it. At startup a list older than 24 hours is now read again in the background. The old one is served meanwhile, and kept if the server does not answer.
+
 ## [0.16.0] - 2026-12-25
 
 ### Fixed

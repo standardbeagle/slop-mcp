@@ -454,6 +454,7 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 		return 0
 	}
 
+	now := time.Now()
 	r.mu.Lock()
 	loaded := 0
 	changed := false
@@ -483,8 +484,8 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 			changed = true
 			loaded++
 			// The binary was replaced since the list was made, or the list may not be
-			// complete. Serve the old one meanwhile -- ConnectFromConfig refreshes it in the background.
-			if !entry.Matches(mcpCfg) {
+			// complete, or is old. Serve it meanwhile -- ConnectFromConfig refreshes it in the background.
+			if !entry.Matches(mcpCfg) || entry.Expired(now) {
 				if r.staleCache == nil {
 					r.staleCache = make(map[string]bool)
 				}
