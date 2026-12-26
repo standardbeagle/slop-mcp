@@ -158,3 +158,31 @@ func TestTransformPipeline_DefaultData(t *testing.T) {
 	_, err = builtins.RunScriptContext(t.Context(), rt, script)
 	require.NoError(t, err)
 }
+
+// The answer's keys come in another order each time; that is not a change.
+func TestMonitorMultiCheck_PrintsOnlyChanges(t *testing.T) {
+	script, err := Load("monitor_multi_check")
+	require.NoError(t, err)
+	rt := builtins.NewRuntime()
+	defer rt.Close()
+	builtins.RegisterSession(rt, builtins.NewSessionStore())
+	builtins.RegisterMemory(rt, builtins.NewMemoryStoreWithDir(t.TempDir()))
+	rt.RegisterExternalService("my-server", &echo{})
+
+	var printed []any
+	rt.RegisterBuiltin("print", func(args []slop.Value, _ map[string]slop.Value) (slop.Value, error) {
+		printed = append(printed, slop.ValueToGo(args[0]))
+		return slop.NewNullValue(), nil
+	})
+	polls := 0
+	rt.RegisterBuiltin("sleep", func([]slop.Value, map[string]slop.Value) (slop.Value, error) {
+		if polls++; polls == 10 {
+			return nil, errors.New("enough polls")
+		}
+		return slop.NewNullValue(), nil
+	})
+
+	_, err = builtins.RunScriptContext(t.Context(), rt, `store_set("checks", [{mcp: "my-server", tool: "get", params: {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6}, label: "status"}])`+"\n"+script)
+	require.ErrorContains(t, err, "enough polls")
+	assert.Equal(t, []any{`status: {"a":1,"b":2,"c":3,"d":4,"e":5,"f":6}`}, printed)
+}
