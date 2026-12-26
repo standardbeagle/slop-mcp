@@ -10,5 +10,5 @@ for i in range(3):
         mem_save("demo", "last_deploy", id)
     else:
         print("No new deploys")
-    sleep(2000)
+    sleep(2)
 print("State saved. Run again to see persistence.")

@@ -3,13 +3,13 @@
 #   mcp_name  - MCP server name
 #   tool_name - Tool to call
 #   params    - Tool parameters (map)
-#   interval  - Poll interval in milliseconds (default: 30000)
+#   interval  - Poll interval in seconds (default: 30)
 #
 # Example usage:
 #   store_set("mcp_name", "github")
 #   store_set("tool_name", "list_issues")
 #   store_set("params", {state: "open", per_page: 5})
-#   store_set("interval", 30000)
+#   store_set("interval", 30)
 
 mcp = store_get("mcp_name")
 tool = store_get("tool_name")
@@ -19,7 +19,7 @@ if params == none:
 
 interval = store_get("interval")
 if interval == none:
-    interval = 30000
+    interval = 30
 
 for _ in range(999999999):
     result = call_tool(mcp, tool, params)
