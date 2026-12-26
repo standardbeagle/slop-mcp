@@ -25,7 +25,7 @@ for _ in range(999999999):
         result = __mcp_call__(check["mcp"], check["tool"], check["params"])
         key = check["label"]
         prev = mem_load("monitor", key, none)
-        current = str(result)
+        current = json_stringify(result)
         if prev != current:
             print(key + ": " + current)
             mem_save("monitor", key, current, description: "Last seen value for " + key)

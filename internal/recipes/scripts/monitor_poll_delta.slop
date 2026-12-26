@@ -25,5 +25,5 @@ if interval == none:
 for _ in range(999999999):
     result = __mcp_call__(mcp, tool, params)
     if changed("poll_result", result):
-        print(str(result))
+        print(json_stringify(result))
     sleep(interval)
