@@ -162,11 +162,14 @@ func TestUpdate_ReturnsWhatItStored(t *testing.T) {
 	updateStores(t, func(t *testing.T, newRuntime func() *slop.Runtime, update, load, save string) {
 		rt := newRuntime()
 		defer rt.Close()
-		returned, err := rt.Execute(update + `(n) -> set([1]))`)
-		require.NoError(t, err)
-		stored, err := rt.Execute(load)
-		require.NoError(t, err)
-		assert.Equal(t, stored, returned)
+		// A set, an integer, and a float that is loaded as an integer.
+		for _, result := range []string{"set([1])", "3", "9007199254740991.0 + 1", `{"n": [1, 2.5]}`} {
+			returned, err := rt.Execute(update + `(n) -> ` + result + `)`)
+			require.NoError(t, err, result)
+			stored, err := rt.Execute(load)
+			require.NoError(t, err, result)
+			assert.Equal(t, stored, returned, result)
+		}
 	})
 }
 

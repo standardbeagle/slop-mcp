@@ -162,6 +162,20 @@ func scriptValue(stored any) (slop.Value, error) {
 	return slop.GoToValue(v), nil
 }
 
+// throughJSON gives v as mem_load returns it after a save: JSON does not keep
+// apart the integer 1 and the float 1.0.
+func throughJSON(v slop.Value) (slop.Value, error) {
+	data, err := json.Marshal(slop.ValueToGo(v))
+	if err != nil {
+		return nil, fmt.Errorf("the new value is not serializable: %w", err)
+	}
+	loaded, err := jsonnum.Decode(data)
+	if err != nil {
+		return nil, err
+	}
+	return slop.GoToValue(loaded), nil
+}
+
 func (m *MemoryStore) saveBank(bank string, b *memoryBank) error {
 	if m.baseDir == "" {
 		return fmt.Errorf("memory store base directory not configured")
@@ -301,7 +315,14 @@ func (m *MemoryStore) update(bank, key string, absent slop.Value, kwargs map[str
 		value, err := scriptValue(entry.Value)
 		return seen, value, err
 	}
-	return updateValue(load, compute, func(seen memorySeen, value slop.Value) (bool, error) {
+	asLoaded := func(current slop.Value) (slop.Value, error) {
+		value, err := compute(current)
+		if err != nil {
+			return nil, err
+		}
+		return throughJSON(value)
+	}
+	return updateValue(load, asLoaded, func(seen memorySeen, value slop.Value) (bool, error) {
 		return m.put(bank, key, value, kwargs, func(e *memoryEntry) bool {
 			now, err := seeEntry(e)
 			return err == nil && now == seen
