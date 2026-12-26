@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The examples agents copy are valid SLOP.** The description of `run_slop` and the function reference wrote inline functions as `|x| x * 2`, which SLOP refuses; it is `(x) -> x * 2`. They also gave the arguments of `join` and `reduce` in the wrong order (`join(sep, list)`, `reduce(list, fn, init)` are right) and comments as `//` instead of `#`.
 - **`monitor_multi_check` reports only real changes.** It compared a text in which the keys of an answer came in another order each time, so the same answer counted as new. Both monitor recipes print answers as JSON now.
 - **More examples in the function reference are right.** `take`, `drop`, `chunk` and `window` take the number first; `find`, `index` and `partition` work on lists, not on text; `range` gives a sequence for a loop, not a list; `dedup` removes all duplicates; `url_encode` writes a space as `+`. `match` is a keyword and cannot be called: use `regex_match`.
+- **The scripts on the npm and PyPI pages run.** All three used syntax SLOP refuses. A test runs them now.
 
 ## [0.16.0] - 2026-12-25
 
