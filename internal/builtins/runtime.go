@@ -11,8 +11,8 @@ import (
 // slopExecMu lets one script run at a time. slop itself no longer needs that:
 // since v0.4.1 runtimes share no unguarded state. Scripts do: store_set and
 // mem_save lock only their own call, so two scripts that load a value, change it
-// and save it would lose one of the changes. The lock can go once there is a call
-// that changes a stored value in one step.
+// and save it would lose one of the changes. store_update and mem_update do that
+// in one step, without this lock; it stays for the scripts that do not use them.
 //
 // It is a channel rather than a mutex so that waiting for it can be given up: a
 // script can hold it for as long as its MCP calls take.

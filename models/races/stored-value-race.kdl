@@ -1,0 +1,96 @@
+// Two scripts, in one slop-mcp process or in two, that change the same stored value: each loads it, computes the
+// new one and stores that. Nothing is locked while they compute.
+//
+// The protection: the value is stored only if it is still the one that was loaded (updateValue in
+// internal/builtins/update.go); otherwise the script loads it again. unprotected/ holds the same model without
+// that look, as mem_load followed by mem_save has it.
+//
+//   statewalk check models/races/stored-value-race.kdl               no violation
+//   statewalk check models/races/unprotected/stored-value-race.kdl   breaks the invariant
+//
+// The forced order is TestUpdate_KeepsTheChangeMadeWhileItComputes in internal/builtins/update_test.go.
+model "stored-value-race"
+fixture "one-stored-counter"
+
+actor "slop" role="slop"
+
+machine "Value" {
+    state "Old" initial=#true observe="no change is stored"
+    state "One" observe="holds one change"
+    state "Both" terminal=#true observe="holds both changes"
+    instance "v"
+}
+
+machine "ScriptA" {
+    state "Asked" initial=#true observe="is about to load the value"
+    state "HasOld" observe="computes from the value without a change"
+    state "HasOne" observe="computes from the value with one change"
+    state "Told" terminal=#true observe="was told that its change is stored"
+    instance "a"
+
+    action "load-old" environment=#true description="loads the value" {
+        move from="Asked" to="HasOld"
+        roles "slop"
+        requires "v is Old" bound=#true
+    }
+    action "load-one" environment=#true description="loads the value the other one changed" {
+        move from="Asked" to="HasOne"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+    action "store-first" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is Old" bound=#true
+        effect instance="v" from="Old" to="One"
+    }
+    action "store-second" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOne" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+        effect instance="v" from="One" to="Both"
+    }
+    action "start-over" environment=#true description="finds the value changed and loads it again" {
+        move from="HasOld" to="Asked"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+}
+
+machine "ScriptB" {
+    state "Asked" initial=#true observe="is about to load the value"
+    state "HasOld" observe="computes from the value without a change"
+    state "HasOne" observe="computes from the value with one change"
+    state "Told" terminal=#true observe="was told that its change is stored"
+    instance "b"
+
+    action "load-old" environment=#true description="loads the value" {
+        move from="Asked" to="HasOld"
+        roles "slop"
+        requires "v is Old" bound=#true
+    }
+    action "load-one" environment=#true description="loads the value the other one changed" {
+        move from="Asked" to="HasOne"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+    action "store-first" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is Old" bound=#true
+        effect instance="v" from="Old" to="One"
+    }
+    action "store-second" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOne" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+        effect instance="v" from="One" to="Both"
+    }
+    action "start-over" environment=#true description="finds the value changed and loads it again" {
+        move from="HasOld" to="Asked"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+}
+
+invariant "no-change-is-lost" "a is Told and b is Told => v is Both"

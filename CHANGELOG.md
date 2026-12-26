@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`mem_update(bank, key, fn, default)` and `store_update(key, fn, default)` change a stored value in one step.** With `mem_load` and `mem_save`, two sessions that change the same value at the same time lose one of the changes without a word, as each has a slop-mcp process of its own. `mem_update("notes", "visits", (n) -> n + 1, 0)` counts every visit. The function runs again if the value was changed meanwhile, so it should only compute.
+
 ### Fixed
 
+- **Stored numbers keep their digits.** Every save into a memory bank wrote the whole bank anew and rounded the integers above 2^53 in all its entries, such as IDs, also in those it did not touch. `mem_load`, `mem_search` and `memory-cli` gave them rounded too. Scripts get signed 64-bit integers exactly; a longer one stays as it is in the file until a script itself saves it. A number that is already rounded in the file stays so: save it again.
 - **`slop-mcp run` prints emitted values as they are.** Whole numbers above 2^53 were rounded in emitted values, and with `--json` in the result too. Lists, maps and text came out in SLOP's inner form, `{"Elements": [{"Value": 1}]}`; they are plain JSON now, as in `run_slop`. If you parse that inner form, read the plain values instead. A script without a result prints no `{}` for it any more, and a value JSON cannot hold, such as NaN, is reported as an error.
 - **The examples in `slop-mcp run --help` are valid SLOP.**
 

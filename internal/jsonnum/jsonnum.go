@@ -14,43 +14,57 @@ import (
 	"reflect"
 )
 
-// maxExact is the largest magnitude up to which a float64 holds every integer.
+// maxExact is the magnitude from which on a float64 skips integers: it holds 2^53,
+// but adding 1 to that gives 2^53 again.
 const maxExact = 1 << 53
 
 // Decode decodes one JSON value like json.Unmarshal into an any, except that an
-// integer beyond 2^53 that fits an int64 becomes an int64. Every other number
+// integer from 2^53 on that fits an int64 becomes an int64. Every other number
 // stays a float64 on purpose: scripts divide them, and SLOP cuts off the
 // fraction when it divides two integers.
 func Decode(data []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
 	var v any
-	if err := dec.Decode(&v); err != nil {
+	if err := Unmarshal(data, &v); err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("unexpected data after the JSON value")
-	}
-	return convert(v)
+	return Convert(v)
 }
 
-func convert(v any) (any, error) {
+// Unmarshal is json.Unmarshal, except that a number decoded into an any stays a
+// json.Number. Marshalling it writes the same digits again, so a file that is
+// read, changed in one place and written keeps every other number as it was.
+// Convert such a value before a script sees it.
+func Unmarshal(data []byte, target any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(target); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after the JSON value")
+	}
+	return nil
+}
+
+// Convert turns the json.Number values in v, which Unmarshal decoded, into what
+// Decode gives. It changes the maps and lists in v.
+func Convert(v any) (any, error) {
 	var err error
 	switch val := v.(type) {
 	case map[string]any:
 		for k, e := range val {
-			if val[k], err = convert(e); err != nil {
+			if val[k], err = Convert(e); err != nil {
 				return nil, err
 			}
 		}
 	case []any:
 		for i, e := range val {
-			if val[i], err = convert(e); err != nil {
+			if val[i], err = Convert(e); err != nil {
 				return nil, err
 			}
 		}
 	case json.Number:
-		if i, err := val.Int64(); err == nil && (i > maxExact || i < -maxExact) {
+		if i, err := val.Int64(); err == nil && (i >= maxExact || i <= -maxExact) {
 			return i, nil
 		}
 		return val.Float64()

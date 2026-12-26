@@ -14,6 +14,7 @@ import (
 	"github.com/standardbeagle/slop-mcp/internal/builtins"
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/standardbeagle/slop-mcp/internal/filelock"
+	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
 	"github.com/standardbeagle/slop-mcp/internal/overrides"
 )
 
@@ -282,7 +283,7 @@ func loadBank(path string) (*Bank, error) {
 	}
 
 	var bank Bank
-	if err := json.Unmarshal(data, &bank); err != nil {
+	if err := jsonnum.Unmarshal(data, &bank); err != nil {
 		return nil, err
 	}
 
@@ -540,10 +541,23 @@ func cmdRead(args []string) error {
 
 func parseDefaultValue(raw string) (any, error) {
 	var v any
-	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+	if err := jsonnum.Unmarshal([]byte(raw), &v); err != nil {
 		return nil, fmt.Errorf("invalid default JSON: %w", err)
 	}
 	return v, nil
+}
+
+// parseValue reads raw as JSON and keeps the digits of its numbers. What is not
+// JSON, or holds a number no reader could use, such as 1e400, is a plain string.
+func parseValue(raw string) any {
+	var v any
+	if _, err := jsonnum.Decode([]byte(raw)); err != nil {
+		return raw
+	}
+	if err := jsonnum.Unmarshal([]byte(raw), &v); err != nil {
+		return raw
+	}
+	return v
 }
 
 func cmdWrite(args []string) error {
@@ -587,11 +601,7 @@ func cmdWrite(args []string) error {
 	}
 
 	// Parse value as JSON
-	var value any
-	if err := json.Unmarshal([]byte(valueStr), &value); err != nil {
-		// Treat as raw string
-		value = valueStr
-	}
+	value := parseValue(valueStr)
 
 	scope := flags["scope"]
 	if err := validateMemoryScope(scope, false); err != nil {

@@ -1,0 +1,87 @@
+// The variant without the protection: a script stores what it computed without looking whether the value was changed
+// meanwhile. `statewalk check` must report the invariant below as broken; see ../stored-value-race.kdl.
+model "unprotected-stored-value-race"
+fixture "one-stored-counter"
+
+actor "slop" role="slop"
+
+machine "Value" {
+    state "Old" initial=#true observe="no change is stored"
+    state "One" observe="holds one change"
+    state "Both" terminal=#true observe="holds both changes"
+    instance "v"
+}
+
+machine "ScriptA" {
+    state "Asked" initial=#true observe="is about to load the value"
+    state "HasOld" observe="computes from the value without a change"
+    state "HasOne" observe="computes from the value with one change"
+    state "Told" terminal=#true observe="was told that its change is stored"
+    instance "a"
+
+    action "load-old" environment=#true description="loads the value" {
+        move from="Asked" to="HasOld"
+        roles "slop"
+        requires "v is Old" bound=#true
+    }
+    action "load-one" environment=#true description="loads the value the other one changed" {
+        move from="Asked" to="HasOne"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+    action "store-first" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is Old" bound=#true
+        effect instance="v" from="Old" to="One"
+    }
+    action "store-second" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOne" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+        effect instance="v" from="One" to="Both"
+    }
+    action "store-over" environment=#true description="stores over the change of the other one" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+}
+
+machine "ScriptB" {
+    state "Asked" initial=#true observe="is about to load the value"
+    state "HasOld" observe="computes from the value without a change"
+    state "HasOne" observe="computes from the value with one change"
+    state "Told" terminal=#true observe="was told that its change is stored"
+    instance "b"
+
+    action "load-old" environment=#true description="loads the value" {
+        move from="Asked" to="HasOld"
+        roles "slop"
+        requires "v is Old" bound=#true
+    }
+    action "load-one" environment=#true description="loads the value the other one changed" {
+        move from="Asked" to="HasOne"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+    action "store-first" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is Old" bound=#true
+        effect instance="v" from="Old" to="One"
+    }
+    action "store-second" environment=#true description="finds the value unchanged and stores" {
+        move from="HasOne" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+        effect instance="v" from="One" to="Both"
+    }
+    action "store-over" environment=#true description="stores over the change of the other one" {
+        move from="HasOld" to="Told"
+        roles "slop"
+        requires "v is One" bound=#true
+    }
+}
+
+invariant "no-change-is-lost" "a is Told and b is Told => v is Both"
