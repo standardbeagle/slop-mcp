@@ -181,9 +181,9 @@ search_tools query="create github issue"
 search_tools query="create"
 ```
 
-### 3. Leverage Skills for Repeated Tasks
+### 3. Use custom tools for repeated tasks
 
-If you call the same MCP tool often, make it a skill.
+If you call the same MCP tool often, make it a custom tool.
 
 ### 4. Trust the Lazy Loading
 
@@ -196,6 +196,5 @@ Claude will search when needed. You don't have to preload anything.
 | 17 MCPs overhead | ~30,000 tokens | ~500 tokens |
 | Adding new MCP | ~2,000 tokens | +0 tokens |
 | Tool loading | Eager (all upfront) | Lazy (on search) |
-| Skills overhead | N/A | Zero |
 
 **Install 17 MCPs. Claude won't even notice.**

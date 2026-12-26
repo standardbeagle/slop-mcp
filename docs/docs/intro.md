@@ -68,17 +68,28 @@ search_tools query="file upload"
 # Only these 3 schemas hit your context!
 ```
 
-### ⚡ Skills = Zero Overhead
+### ⚡ Custom tools
 
-Create skills that call MCPs directly. The skill invocation is one line; SLOP handles the orchestration behind the scenes.
+Define a tool of your own that calls several MCPs. Its schema loads only when a search finds it. For example, with `customize_tools`:
 
-```bash
-# In Claude Code
-/calculate-tax income=50000 state=CA
-
-# Skill calls math-mcp and tax-mcp internally
-# No tool schemas in context at all!
+```json
+{
+  "action": "define_custom",
+  "name": "figma_page_names",
+  "description": "List all page names in a Figma file.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "file_key": {"type": "string", "description": "Figma file key"}
+    },
+    "required": ["file_key"]
+  },
+  "body": "doc = execute_tool(\"figma\", \"get_file\", {file_key: args[\"file_key\"]})\nmap(doc[\"pages\"], (p) -> p[\"name\"])",
+  "scope": "project"
+}
 ```
+
+See [Custom Tools](/docs/concepts/customization#custom-tools).
 
 ### 🔐 OAuth That Actually Works
 

@@ -334,9 +334,9 @@ search_tools query="create linear issue"
 search_tools query="create"
 ```
 
-### 3. Create Skills for Common Workflows
+### 3. Create custom tools for common workflows
 
-If you do the same multi-MCP operation often, make it a skill.
+If you do the same multi-MCP operation often, make it a custom tool.
 
 ### 4. Scope MCPs Appropriately
 

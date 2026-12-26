@@ -27,7 +27,7 @@ function HomepageHeader() {
         </h1>
         <p className={styles.heroSubtitle}>
           Connect unlimited MCP servers to Claude with zero context overhead.
-          On-demand tool loading. Skills with no schema bloat. One plugin to orchestrate them all.
+          On-demand tool loading. Custom tools with small schemas. One plugin to orchestrate them all.
         </p>
         <div className={styles.heroCTA}>
           <Link className={styles.primaryButton} to="/docs/intro">
@@ -171,8 +171,8 @@ const features = [
   },
   {
     icon: '→',
-    title: 'Skills',
-    description: 'Create slash commands that invoke MCPs directly. Zero schema overhead. Just /do-the-thing.',
+    title: 'Custom tools',
+    description: 'Define a tool of your own that calls several MCPs. Its schema loads only when a search finds it.',
   },
   {
     icon: '⟳',
@@ -260,7 +260,7 @@ export default function Home() {
   return (
     <Layout
       title="MCP Orchestration for Claude"
-      description="Install 17 MCPs and Claude won't even notice. Context-efficient MCP orchestration with on-demand tool loading and skills.">
+      description="Install 17 MCPs and Claude won't even notice. Context-efficient MCP orchestration with on-demand tool loading and custom tools.">
       <HomepageHeader />
       <main>
         <StatsSection />

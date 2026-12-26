@@ -30,11 +30,11 @@ numbers = [1, 2, 3, 4, 5]
 config = {"host": "localhost", "port": 8080}
 
 # Functions
-doubled = map(numbers, |x| x * 2)
-evens = filter(numbers, |x| x % 2 == 0)
+doubled = map(numbers, (x) -> x * 2)
+evens = filter(numbers, (x) -> x % 2 == 0)
 
 # Pipe operator
-result = [1, 2, 3, 4, 5] | filter(|x| x > 2) | map(|x| x * 10)
+result = [1, 2, 3, 4, 5] | filter((x) -> x > 2) | map((x) -> x * 10)
 # Result: [30, 40, 50]
 
 # Output results
@@ -129,8 +129,8 @@ fn greet(name) {
 }
 
 # Lambda expressions
-double = |x| x * 2
-add = |a, b| a + b
+double = (x) -> x * 2
+add = (a, b) -> a + b
 
 # Call functions
 result = greet("World")
@@ -143,22 +143,22 @@ The `|` operator passes the result of the left expression as the first argument 
 
 ```python
 # Chain list transforms
-[1, 2, 3, 4, 5] | filter(|x| x > 2) | map(|x| x * 10)
+[1, 2, 3, 4, 5] | filter((x) -> x > 2) | map((x) -> x * 10)
 # Result: [30, 40, 50]
 
 # String processing pipeline
 "hello world foo bar"
   | split(" ")
-  | filter(|w| len(w) > 3)
-  | map(|w| upper(w))
+  | filter((w) -> len(w) > 3)
+  | map((w) -> upper(w))
   | join(", ")
 # Result: "HELLO, WORLD"
 
 # Pipe MCP results through transforms
 github.list_repos(org: "anthropics")
-  | map(|r| {"name": r["name"], "stars": r["stargazers_count"]})
-  | filter(|r| r["stars"] > 100)
-  | sorted(|a, b| b["stars"] - a["stars"])
+  | map((r) -> {"name": r["name"], "stars": r["stargazers_count"]})
+  | filter((r) -> r["stars"] > 100)
+  | sorted((a, b) -> b["stars"] - a["stars"])
 ```
 
 ## MCP Tool Calls
@@ -178,8 +178,8 @@ content = filesystem.read_file(path: "config.json")
 
 # Cross-MCP chaining with pipes
 github.list_issues(repo: "org/app", state: "open")
-  | filter(|i| "critical" in i["labels"])
-  | map(|i| i["title"])
+  | filter((i) -> "critical" in i["labels"])
+  | map((i) -> i["title"])
 ```
 
 ### Multi-MCP Orchestration
@@ -189,7 +189,7 @@ Chain operations across multiple MCPs in a single script:
 ```python
 # Read config, find matching repos, post to Slack
 config = filesystem.read_file(path: "deps.json")
-deps = json_parse(config) | map(|d| d["name"])
+deps = json_parse(config) | map((d) -> d["name"])
 
 for dep in deps {
     info = github.get_repo(owner: "npm", repo: dep)
@@ -214,7 +214,7 @@ result = __mcp_call__(mcp_name, tool_name, params)
 | What you want | TypeScript/Python | SLOP |
 |---|---|---|
 | Call 3 MCPs in sequence | 3 round-trips through agent context | 1 `run_slop` call, 0 round-trips |
-| Transform MCP output | Parse JSON, write transform, serialize | `mcp.tool() \| map(\|x\| ...) \| filter(...)` |
+| Transform MCP output | Parse JSON, write transform, serialize | `mcp.tool() \| map((x) -> ...) \| filter(...)` |
 | Persist data across calls | Set up database/file I/O | `mem_save("bank", "key", data)` |
 | Batch operations | Loop in agent = N tool calls in context | `for item in items: mcp.tool(item)` |
 | Sandbox execution | Container/VM setup required | Built-in: no fs/network/shell access |
@@ -236,7 +236,7 @@ With SLOP: 1 round-trip, intermediate data stays out of context
 ─────────────────────────────────────────────────────────
 run_slop script='
   issues = github.list_issues(repo: "org/app", state: "open")
-  critical = issues | filter(|i| "critical" in i["labels"])
+  critical = issues | filter((i) -> "critical" in i["labels"])
   for issue in critical {
       linear.create_issue(title: issue["title"], priority: 1)
       slack.post_message(channel: "#incidents", text: issue["title"])
@@ -341,12 +341,12 @@ zip([1, 2], ["a", "b"]) # [[1, "a"], [2, "b"]]
 ### Functional Programming
 
 ```python
-map([1, 2, 3], |x| x * 2)  # [2, 4, 6]
-filter([1, 2, 3, 4], |x| x % 2 == 0)  # [2, 4]
-reduce([1, 2, 3], 0, |acc, x| acc + x)  # 6
-all([2, 4, 6], |x| x % 2 == 0)  # true
-any([1, 2, 3], |x| x > 2)       # true
-group_by(["apple", "banana", "apricot"], |s| first(s))
+map([1, 2, 3], (x) -> x * 2)  # [2, 4, 6]
+filter([1, 2, 3, 4], (x) -> x % 2 == 0)  # [2, 4]
+reduce([1, 2, 3], 0, (acc, x) -> acc + x)  # 6
+all([2, 4, 6], (x) -> x % 2 == 0)  # true
+any([1, 2, 3], (x) -> x > 2)       # true
+group_by(["apple", "banana", "apricot"], (s) -> first(s))
 # {"a": ["apple", "apricot"], "b": ["banana"]}
 ```
 
@@ -491,8 +491,8 @@ assert_none(optional_value)
 issues = github.list_issues(repo: "org/app", state: "open")
 
 critical = issues
-  | filter(|i| "critical" in i["labels"])
-  | sorted(|a, b| b["created_at"] > a["created_at"])
+  | filter((i) -> "critical" in i["labels"])
+  | sorted((a, b) -> b["created_at"] > a["created_at"])
 
 for issue in critical {
     linear.create_issue(

@@ -42,7 +42,7 @@ All without intermediate results re-entering the agent's context:
 ```python
 # 1 run_slop call replaces 6 agent round-trips
 issues = github.list_issues(repo: "org/app", state: "open")
-critical = issues | filter(|i| "critical" in i["labels"])
+critical = issues | filter((i) -> "critical" in i["labels"])
 for issue in critical {
     linear.create_issue(title: issue["title"], priority: 1)
     slack.post_message(channel: "#incidents", text: issue["title"])

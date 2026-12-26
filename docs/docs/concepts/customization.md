@@ -105,7 +105,7 @@ A custom tool has a name, description, JSON Schema for its inputs, and a SLOP bo
     },
     "required": ["file_key"]
   },
-  "body": "doc = execute_tool(\"figma\", \"get_file\", {file_key: args[\"file_key\"]})\nmap(doc[\"pages\"], |p| p[\"name\"])",
+  "body": "doc = execute_tool(\"figma\", \"get_file\", {file_key: args[\"file_key\"]})\nmap(doc[\"pages\"], (p) -> p[\"name\"])",
   "scope": "project"
 }
 ```
@@ -118,8 +118,8 @@ Custom tool bodies are SLOP scripts. Key rules:
 
 - **No `$`-prefixed variables.** Variables are plain identifiers: `doc`, `pages`, `result`.
 - **Map field access uses bracket notation:** `args["file_key"]`, `page["name"]`.
-- **Pipe operator chains transforms:** `items | filter(|x| x["active"]) | map(|x| x["name"])`.
-- **Anonymous functions use `|param|` syntax:** `map(list, |item| item["id"])`.
+- **Pipe operator chains transforms:** `items | filter((x) -> x["active"]) | map((x) -> x["name"])`.
+- **Anonymous functions use `(param) ->` syntax:** `map(list, (item) -> item["id"])`.
 - **`emit()` sets named output fields:** `emit(count: len(result), names: result)`.
 - **`execute_tool(mcp, tool, args_map)`** calls any connected MCP tool.
 
@@ -127,7 +127,7 @@ Example body calling two MCPs and returning a merged result:
 
 ```
 issues = execute_tool("github", "list_issues", {repo: args["repo"], state: "open"})
-names = map(issues, |i| i["title"])
+names = map(issues, (i) -> i["title"])
 emit(count: len(issues), titles: names)
 ```
 
@@ -276,7 +276,7 @@ Rather than calling `get_file` and parsing the result every time, define a custo
     },
     "required": ["file_key"]
   },
-  "body": "doc = execute_tool(\"figma\", \"get_file\", {file_key: args[\"file_key\"]})\nmap(doc[\"pages\"], |p| p[\"name\"])",
+  "body": "doc = execute_tool(\"figma\", \"get_file\", {file_key: args[\"file_key\"]})\nmap(doc[\"pages\"], (p) -> p[\"name\"])",
   "scope": "project"
 }
 ```
