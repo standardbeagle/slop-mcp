@@ -1,0 +1,154 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const handWritten = `// My servers. Keep "docs" first; mcp "x" {
+/* a block comment
+   /* nested */ mcp "not-a-server" { } */
+
+mcp "docs" {   // the team's
+    command "npx"   // not yarn
+    args "-y" "docs-mcp" \
+        "--quote=\"}" r#"C:\docs\"{"#
+}
+
+/-mcp "off" {
+    command "off"
+}
+
+// needs a login
+mcp "remote" { url "https://example.com/mcp"; type "sse" } // slow
+mcp "last" command="run" {
+    env { "A" "1"; }
+}
+// the end
+`
+
+func editFile(t *testing.T, src string, change func(path string) error) string {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.kdl")
+	require.NoError(t, os.WriteFile(path, []byte(src), 0o600))
+	require.NoError(t, change(path))
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(got)
+}
+
+func add(mcp MCPConfig) func(string) error {
+	return func(path string) error { return AddMCPConfigToFile(path, mcp) }
+}
+
+func remove(name string) func(string) error {
+	return func(path string) error { return RemoveMCPFromFile(path, name) }
+}
+
+const newBlock = `mcp "new" {
+    type "stdio"
+    command "n"
+}
+`
+
+func TestEditConfig_KeepsTheRestOfTheFile(t *testing.T) {
+	newMCP := MCPConfig{Name: "new", Command: "n"}
+	lastLine := `mcp "last" command="run" {
+    env { "A" "1"; }
+}
+`
+	remoteLine := `mcp "remote" { url "https://example.com/mcp"; type "sse" } // slow
+`
+	docs := handWritten[strings.Index(handWritten, `mcp "docs"`):strings.Index(handWritten, "/-mcp")]
+
+	for name, tt := range map[string]struct {
+		src    string
+		change func(string) error
+		want   string
+	}{
+		"add":                   {handWritten, add(newMCP), handWritten + "\n" + newBlock},
+		"add one commented out": {handWritten, add(MCPConfig{Name: "off", Command: "n"}), handWritten + "\n" + strings.Replace(newBlock, "new", "off", 1)},
+		"add the same again":    {handWritten, add(MCPConfig{Name: "last", Command: "run", Env: map[string]string{"A": "1"}}), handWritten},
+		"add to an empty file":  {"", add(newMCP), newBlock},
+		"add after no newline":  {`mcp "a" { command "a"; } // why`, add(newMCP), `mcp "a" { command "a"; } // why` + "\n\n" + newBlock},
+		"replace": {handWritten, add(MCPConfig{Name: "remote", URL: "https://example.org"}), strings.Replace(handWritten,
+			`mcp "remote" { url "https://example.com/mcp"; type "sse" }`,
+			"mcp \"remote\" {\n    type \"http\"\n    url \"https://example.org\"\n}", 1)},
+		"remove with its line's comment": {handWritten, remove("remote"), strings.Replace(handWritten, remoteLine, "", 1)},
+		"remove the last":                {handWritten, remove("last"), strings.Replace(handWritten, lastLine, "", 1)},
+		"remove with a blank line":       {handWritten, remove("docs"), strings.Replace(handWritten, docs, "", 1)},
+		"remove the only one":            {newBlock, remove("new"), ""},
+		"remove from a shared line":      {`mcp "a" { command "a"; }; mcp "b" { command "b"; }` + "\n", remove("a"), `mcp "b" { command "b"; }` + "\n"},
+		"Windows line ends": {"// c\r\nmcp \"a\" {\r\n    command \"a\"\r\n}\r\n", add(newMCP),
+			"// c\r\nmcp \"a\" {\r\n    command \"a\"\r\n}\r\n\r\n" + strings.ReplaceAll(newBlock, "\n", "\r\n")},
+		"remove with Windows line ends": {"mcp \"a\" {\r\n command \"a\"\r\n}\r\n\r\nmcp \"b\" {\r\n command \"b\"\r\n}\r\n", remove("a"),
+			"mcp \"b\" {\r\n command \"b\"\r\n}\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, editFile(t, tt.src, tt.change))
+		})
+	}
+}
+
+// Whatever the source looks like, an edit is written only if it reads back as
+// intended.
+func TestEditConfig_RefusesWhatItCannotPlace(t *testing.T) {
+	src := `mcp "a" { command "a"; }`
+	before, err := ParseKDLConfig(src, SourceProject)
+	require.NoError(t, err)
+	before.MCPs["ghost"] = MCPConfig{Name: "ghost", Type: "stdio", Command: "g"}
+
+	_, err = editConfig(src, before, before)
+	require.ErrorContains(t, err, "nothing was written")
+}
+
+func TestUpdateConfigFile_WritesThroughLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symbolic link needs a privilege on Windows")
+	}
+	for name, exists := range map[string]bool{"existing file": true, "file not there yet": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			root := t.TempDir()
+			dotfiles, home := filepath.Join(root, "dotfiles"), filepath.Join(root, "home")
+			require.NoError(t, os.Mkdir(dotfiles, 0o755))
+			require.NoError(t, os.Mkdir(home, 0o755))
+			file, link := filepath.Join(dotfiles, "slop.kdl"), filepath.Join(home, "config.kdl")
+			want := newBlock
+			if exists {
+				require.NoError(t, os.WriteFile(file, []byte("// mine\n"), 0o600))
+				want = "// mine\n\n" + newBlock
+			}
+			// Two links, one behind the other, the second one relative.
+			between := filepath.Join(home, "between.kdl")
+			require.NoError(t, os.Symlink(filepath.Join("..", "dotfiles", "slop.kdl"), between))
+			require.NoError(t, os.Symlink(between, link))
+
+			require.NoError(t, AddMCPConfigToFile(link, MCPConfig{Name: "new", Command: "n"}))
+
+			target, err := os.Readlink(link)
+			require.NoError(t, err, "the link was replaced")
+			assert.Equal(t, between, target)
+			got, err := os.ReadFile(file)
+			require.NoError(t, err)
+			assert.Equal(t, want, string(got))
+		})
+	}
+}
+
+func TestUpdateConfigFile_LinkInACircle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symbolic link needs a privilege on Windows")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	link := filepath.Join(t.TempDir(), "config.kdl")
+	require.NoError(t, os.Symlink(link, link))
+	require.ErrorContains(t, AddMCPConfigToFile(link, MCPConfig{Name: "new", Command: "n"}), "too many levels")
+}

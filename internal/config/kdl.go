@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -495,48 +496,82 @@ func RemoveMCPFromFile(path, name string) error {
 // load to the write, so two processes that add servers at the same time both
 // keep theirs.
 func updateConfigFile(path string, change func(*Config) error) error {
-	unlock, err := lockConfigFile(path)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0755); err != nil {
+		return err
+	}
+	// The file behind a link is the one to lock and to replace: a rename onto the
+	// link would cut it off from, say, the user's dotfiles.
+	file, err := followLinks(abs)
+	if err != nil {
+		return err
+	}
+	unlock, err := lockConfigFile(file)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = unlock() }()
 
-	cfg, err := loadConfigFile(path, SourceProject)
+	src, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	before, err := ParseKDLConfig(string(src), SourceProject)
 	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	after := NewConfig()
+	maps.Copy(after.MCPs, before.MCPs)
+	if err := change(after); err != nil {
 		return err
 	}
-	if err := change(cfg); err != nil {
-		return err
+	text, err := editConfig(string(src), before, after)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	return WriteConfigFile(path, cfg)
+	// 0600: MCP config blocks routinely embed secrets (env API keys,
+	// Authorization headers), so the file must not be world-readable.
+	return atomicfile.WriteFile(file, []byte(text), 0600)
 }
 
-// lockConfigFile takes the lock for a config file. Where the user has no
-// slop-mcp directory to write to (no HOME, or a read-only one), the lock is
-// beside the config, which must be writable anyway. Processes with different
-// user directories take different locks and can still drop each other's change;
-// refusing the write would be worse.
-func lockConfigFile(path string) (filelock.Unlocker, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
+// followLinks returns the file that path stands for. Unlike
+// filepath.EvalSymlinks it also follows a link to a file that does not exist
+// yet.
+func followLinks(path string) (string, error) {
+	for range 40 {
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+			path = filepath.Join(dir, filepath.Base(path))
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path, nil // not a link; reading or writing it reports any other trouble
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Dir(path) + string(filepath.Separator) + target
+		}
+		path = target
 	}
-	dir := filepath.Dir(abs)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, err
-	}
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		abs = filepath.Join(real, filepath.Base(abs))
-	}
+	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
+}
+
+// lockConfigFile takes the lock for a config file, given as followLinks returns
+// it. Where the user has no slop-mcp directory to write to (no HOME, or a
+// read-only one), the lock is beside the config, which must be writable anyway.
+// Processes with different user directories take different locks and can still
+// drop each other's change; refusing the write would be worse.
+func lockConfigFile(file string) (filelock.Unlocker, error) {
 	if userDir := UserConfigDirPath(); userDir != "" {
-		lockPath := configLockPath(userDir, abs)
+		lockPath := configLockPath(userDir, file)
 		if os.MkdirAll(filepath.Dir(lockPath), 0o700) == nil {
 			if unlock, err := filelock.Lock(lockPath); err == nil {
 				return unlock, nil
 			}
 		}
 	}
-	return filelock.Lock(abs)
+	return filelock.Lock(file)
 }
 
 // configLockPath names the lock for a config file in the user's slop-mcp
@@ -544,35 +579,6 @@ func lockConfigFile(path string) (filelock.Unlocker, error) {
 func configLockPath(userDir, abs string) string {
 	sum := sha256.Sum256([]byte(abs))
 	return filepath.Join(userDir, "locks", hex.EncodeToString(sum[:8]))
-}
-
-// WriteConfigFile writes a config to a KDL file atomically, with MCP blocks
-// sorted by name for deterministic output.
-//
-// Known limitation: the file is regenerated from the parsed config, so
-// comments and unrecognized nodes in an existing file are not preserved.
-func WriteConfigFile(path string, cfg *Config) error {
-	// Ensure directory exists
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	names := make([]string, 0, len(cfg.MCPs))
-	for name := range cfg.MCPs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	// Build KDL content
-	var content string
-	for _, name := range names {
-		content += formatMCPBlock(cfg.MCPs[name])
-	}
-
-	// 0600: MCP config blocks routinely embed secrets (env API keys,
-	// Authorization headers), so the file must not be world-readable.
-	return atomicfile.WriteFile(path, []byte(content), 0600)
 }
 
 // kdlEscaper escapes characters that are significant inside KDL quoted
