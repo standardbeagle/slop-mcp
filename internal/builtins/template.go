@@ -10,6 +10,7 @@ import (
 	"text/template"
 	"unicode"
 
+	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
@@ -515,8 +516,8 @@ func tmplToPrettyJSON(v any) (string, error) {
 }
 
 func tmplFromJSON(s string) (any, error) {
-	var result any
-	if err := json.Unmarshal([]byte(s), &result); err != nil {
+	result, err := jsonnum.Decode([]byte(s))
+	if err != nil {
 		return nil, fmt.Errorf("fromJson: invalid JSON: %w", err)
 	}
 	return result, nil

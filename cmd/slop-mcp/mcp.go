@@ -335,6 +335,11 @@ func cmdMCPAddJSON(args []string) {
 		os.Exit(1)
 	}
 	mcpCfg.Name = name
+	mcpCfg.Source = config.SourceRuntime // it is in no file yet
+	if err := mcpCfg.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 
 	cfgPath, err := configPathForScope(scope)
 	if err != nil {

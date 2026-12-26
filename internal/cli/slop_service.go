@@ -2,10 +2,10 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
 	"github.com/standardbeagle/slop/pkg/slop"
 )
 
@@ -73,8 +73,7 @@ func (s *SlopService) Call(method string, args []slop.Value, kwargs map[string]s
 	}
 
 	// Parse output as JSON if possible
-	var parsed any
-	if err := json.Unmarshal([]byte(result.Stdout), &parsed); err == nil {
+	if parsed, err := jsonnum.Decode([]byte(result.Stdout)); err == nil {
 		return slop.GoToValue(parsed), nil
 	}
 

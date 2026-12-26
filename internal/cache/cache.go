@@ -146,6 +146,19 @@ func (e *CacheEntry) Matches(cfg config.MCPConfig) bool {
 	return e != nil && e.EveryPage && e.ConfigHash == ConfigHash(cfg) && e.CommandStamp == CommandStamp(cfg)
 }
 
+// MaxAge is how long a tool list counts as current without asking the server.
+// CommandStamp sees an upgrade in place of a local binary only: a server behind a
+// URL, npx, uvx or an interpreter changes without a trace here.
+const MaxAge = 24 * time.Hour
+
+// Expired reports whether the list is older than MaxAge at now. One dated in the
+// future counts too: after the clock was set back it would stay current for as
+// long as the clock had been ahead.
+func (e *CacheEntry) Expired(now time.Time) bool {
+	age := now.Sub(e.CachedAt)
+	return age < 0 || age >= MaxAge
+}
+
 // sortedMapString returns a deterministic string representation of a map.
 func sortedMapString(m map[string]string) string {
 	if len(m) == 0 {

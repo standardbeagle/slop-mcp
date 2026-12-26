@@ -61,3 +61,19 @@ func TestMatches_EntryWithoutStampIsRefreshedOnceForCommandsOnly(t *testing.T) {
 	assert.False(t, (&CacheEntry{ConfigHash: ConfigHash(url)}).Matches(url), "may lack the tools after the first page")
 	assert.False(t, (*CacheEntry)(nil).Matches(url))
 }
+
+func TestExpired(t *testing.T) {
+	now := time.Now()
+	for name, tt := range map[string]struct {
+		age  time.Duration
+		want bool
+	}{
+		"new":           {0, false},
+		"almost a day":  {MaxAge - time.Second, false},
+		"a day":         {MaxAge, true},
+		"in the future": {-time.Hour, true},
+	} {
+		assert.Equal(t, tt.want, (&CacheEntry{CachedAt: now.Add(-tt.age)}).Expired(now), name)
+	}
+	assert.True(t, (&CacheEntry{}).Expired(now), "an entry without a date")
+}
