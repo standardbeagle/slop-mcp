@@ -99,7 +99,7 @@ Chain tools across multiple MCPs in a single `run_slop` call — intermediate re
 ```python
 # Create Jira tasks from unread emails matching a filter
 emails = gmail.search_messages(query: "label:action-needed is:unread")
-for email in emails {
+for email in emails:
     jira.create_issue(
         project: "OPS",
         summary: email["subject"],
@@ -107,7 +107,6 @@ for email in emails {
         issue_type: "Task"
     )
     gmail.modify_message(id: email["id"], remove_labels: ["UNREAD"])
-}
 emit(created: len(emails))
 # Agent sees only: {"created": 4}
 ```
@@ -115,24 +114,18 @@ emit(created: len(emails))
 ```python
 # Index codebase structure into persistent memory for future sessions
 results = lci.search(query: "public API endpoints")
-endpoints = results
-    | map(|r| {"path": r["file"], "name": r["symbol"], "kind": r["kind"]})
-    | filter(|r| r["kind"] == "function")
-mem_save("project", "api_endpoints", endpoints,
-    description: "Public API endpoint inventory")
+functions = results | filter((r) -> r["kind"] == "function")
+endpoints = functions | map((r) -> {"path": r["file"], "name": r["symbol"]})
+mem_save("project", "api_endpoints", endpoints, description: "Public API endpoint inventory")
 emit(indexed: len(endpoints))
 ```
 
 ```python
 # Generate a visual report from code analysis
 stats = lci.search(query: "struct")
-by_package = stats
-    | map(|r| r["file"] | split("/") | first())
-    | group_by(|pkg| pkg)
-chart_data = by_package
-    | items()
-    | map(|pair| {"label": pair[0], "value": len(pair[1])})
-    | sorted(|a, b| b["value"] - a["value"])
+by_package = stats | group_by((r) -> first(split(r["file"], "/")))
+packages = sorted(keys(by_package))
+chart_data = packages | map((pkg) -> {"label": pkg, "value": len(by_package[pkg])})
 banana.create_chart(type: "bar", title: "Structs by Package", data: chart_data)
 ```
 
