@@ -17,7 +17,6 @@ const sidebars = {
       items: [
         'concepts/why-slop-mcp',
         'concepts/context-efficiency',
-        'concepts/skills',
         'concepts/oauth',
         'concepts/monitoring',
         'concepts/customization',
