@@ -55,12 +55,6 @@ func withChild(t *testing.T, mode, start, child string) (config.MCPConfig, <-cha
 	return cfg, said
 }
 
-func setGroupGrace(t *testing.T, grace time.Duration) {
-	old := groupGrace
-	groupGrace = grace
-	t.Cleanup(func() { groupGrace = old })
-}
-
 func TestClose_EndsWhatTheServerStarted(t *testing.T) {
 	for name, end := range map[string]func(*Registry) error{
 		"disconnect": func(r *Registry) error { return r.Disconnect(context.Background(), "srv") },
@@ -68,8 +62,8 @@ func TestClose_EndsWhatTheServerStarted(t *testing.T) {
 		"shutdown":   func(r *Registry) error { return r.Close() },
 	} {
 		t.Run(name, func(t *testing.T) {
-			setGroupGrace(t, 50*time.Millisecond)
 			r, _ := newTestRegistryWithCache(t)
+			r.groupGrace = 50 * time.Millisecond
 			defer r.Close()
 			cfg, said := withChild(t, "serve", "", deafChild)
 			require.NoError(t, r.Connect(context.Background(), cfg))
@@ -81,8 +75,8 @@ func TestClose_EndsWhatTheServerStarted(t *testing.T) {
 
 // A server that does not get through the handshake leaves nothing behind either.
 func TestConnect_FailureEndsWhatTheServerStarted(t *testing.T) {
-	setGroupGrace(t, 50*time.Millisecond)
 	r, _ := newTestRegistryWithCache(t)
+	r.groupGrace = 50 * time.Millisecond
 	defer r.Close()
 	cfg, said := withChild(t, "fail", "", deafChild)
 	require.Error(t, r.Connect(context.Background(), cfg))
@@ -91,8 +85,8 @@ func TestConnect_FailureEndsWhatTheServerStarted(t *testing.T) {
 
 // What is left is asked to end before it is killed.
 func TestClose_LetsTheChildrenEndInOrder(t *testing.T) {
-	setGroupGrace(t, 20*time.Second)
 	r, _ := newTestRegistryWithCache(t)
+	r.groupGrace = 20 * time.Second
 	defer r.Close()
 	cfg, said := withChild(t, "serve", "", politeChild)
 	require.NoError(t, r.Connect(context.Background(), cfg))
@@ -102,8 +96,8 @@ func TestClose_LetsTheChildrenEndInOrder(t *testing.T) {
 
 // Who gives up on a close kills the children with the server.
 func TestClose_GivingUpKillsWhatTheServerStarted(t *testing.T) {
-	setGroupGrace(t, 10*time.Minute)
 	r, _ := newTestRegistryWithCache(t)
+	r.groupGrace = 10 * time.Minute
 	r.closeWait = 300 * time.Millisecond
 	defer r.Close()
 	cfg, said := withChild(t, "serve", "", deafChild)
@@ -118,8 +112,8 @@ func TestClose_LeavesADaemonAlone(t *testing.T) {
 	if _, err := exec.LookPath("setsid"); err != nil {
 		t.Skip("needs setsid")
 	}
-	setGroupGrace(t, 50*time.Millisecond)
 	r, _ := newTestRegistryWithCache(t)
+	r.groupGrace = 50 * time.Millisecond
 	defer r.Close()
 	cfg, said := withChild(t, "serve", "setsid", deafChild)
 	require.NoError(t, r.Connect(context.Background(), cfg))
