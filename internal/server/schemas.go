@@ -66,7 +66,7 @@ var runSlopInputSchema = json.RawMessage(`{
 		},
 		"recipe": {
 			"type": "string",
-			"description": "Embedded recipe: 'list' to enumerate, or recipe name to load"
+			"description": "Embedded recipe: 'list' to enumerate, or recipe name to load; the monitor_* recipes run with 'slop-mcp monitor --recipe'"
 		}
 	},
 	"additionalProperties": false

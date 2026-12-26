@@ -55,11 +55,11 @@ Loop and collect:
 
 Transform with builtins:
   repos = github.search(query: "mcp")
-  names = map(repos, |r| r["name"])
-  emit(join(names, "\n"))
+  names = map(repos, (r) -> r["name"])
+  emit(join("\n", names))
 
 Pipe for chaining transforms (left value becomes first arg):
-  [1, 2, 3, 4, 5] | filter(|x| x > 2) | map(|x| x * 10)
+  [1, 2, 3, 4, 5] | filter((x) -> x > 2) | map((x) -> x * 10)
   data | json_stringify()
 
 Session memory persists across run_slop calls (thread-safe):

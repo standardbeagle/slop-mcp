@@ -1,4 +1,5 @@
 # monitor_multi_check: Check multiple MCP tools and report changes.
+# Run it with: slop-mcp monitor --recipe monitor_multi_check -e '<parameters>'
 # Demonstrates persistent state with mem_save/mem_load for surviving restarts.
 # Parameters (set before loading):
 #   checks   - List of {mcp, tool, params, label} maps
@@ -21,7 +22,7 @@ if interval == none:
 
 for _ in range(999999999):
     for check in checks:
-        result = call_tool(check["mcp"], check["tool"], check["params"])
+        result = __mcp_call__(check["mcp"], check["tool"], check["params"])
         key = check["label"]
         prev = mem_load("monitor", key, none)
         current = str(result)

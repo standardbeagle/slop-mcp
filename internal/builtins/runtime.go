@@ -58,7 +58,7 @@ func UnlockSlopExec() { <-slopExecMu }
 func NewRuntime() *slop.Runtime {
 	newRuntimeMu.Lock()
 	defer newRuntimeMu.Unlock()
-	return slop.NewRuntime()
+	return registerMCPCall(slop.NewRuntime())
 }
 
 // NewRuntimeWithConfig constructs a SLOP runtime with execution limits,
@@ -66,7 +66,7 @@ func NewRuntime() *slop.Runtime {
 func NewRuntimeWithConfig(cfg slop.Config) *slop.Runtime {
 	newRuntimeMu.Lock()
 	defer newRuntimeMu.Unlock()
-	return slop.NewRuntimeWithConfig(cfg)
+	return registerMCPCall(slop.NewRuntimeWithConfig(cfg))
 }
 
 // RunScriptContext executes a SLOP script under ctx while holding the
