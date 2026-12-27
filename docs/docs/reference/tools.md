@@ -6,6 +6,9 @@ sidebar_position: 2
 
 SLOP MCP exposes 8 meta-tools that provide access to all connected MCPs.
 
+At start the server also sends instructions: the MCPs behind it, up to six tool names
+of each, and how to call one.
+
 ## search_tools
 
 Search for tools across all connected MCPs.

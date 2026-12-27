@@ -37,7 +37,7 @@ Before:
 > pages. Response includes total count and has_more flag.
 
 After:
-> Fuzzy search tools across connected MCPs. Ranked results. Paginated
+> Find a tool on the connected MCPs by what it does. Ranked. Paginated
 > (default: 8, max: 100). Use offset for next page. Response includes
 > total and has_more.
 
