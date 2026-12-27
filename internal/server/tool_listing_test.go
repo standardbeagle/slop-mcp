@@ -96,3 +96,21 @@ func TestFirstLine_CutsAtACharacter(t *testing.T) {
 		t.Errorf("got %d characters ending %q", n, got[len(got)-5:])
 	}
 }
+
+// get_metadata does not know these two, so a list is the only place to read them.
+func TestListTools_KeepsWhatGetMetadataCannotGive(t *testing.T) {
+	tools := []registry.ToolInfo{
+		{MCPName: "cli", Name: "deploy", Description: manual},
+		{MCPName: "_custom", Name: "capture_all", Description: manual},
+		{MCPName: "studio", Name: "capture", Description: manual},
+	}
+	listTools(tools)
+	for _, tool := range tools[:2] {
+		if tool.Description != manual || tool.Args != "()" {
+			t.Errorf("%s: want the whole description and the arguments, got %+v", tool.MCPName, tool)
+		}
+	}
+	if tools[2].Description == manual {
+		t.Error("the description of an MCP's tool was not shortened")
+	}
+}
