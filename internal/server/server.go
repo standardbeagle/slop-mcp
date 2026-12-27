@@ -100,6 +100,7 @@ func New(ctx context.Context, mcps []config.MCPConfig) (*Server, error) {
 
 	// Register all tools
 	s.registerTools()
+	s.addInstructions()
 
 	// Connect to provided MCPs
 	for _, mcpCfg := range mcps {
@@ -144,6 +145,7 @@ func NewFromConfig(cfg *config.Config) (*Server, error) {
 
 	// Register all tools
 	s.registerTools()
+	s.addInstructions()
 
 	return s, nil
 }

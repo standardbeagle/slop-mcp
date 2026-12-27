@@ -33,12 +33,12 @@ for context budget.
 
 Before:
 > Search and explore all registered MCP tools by name and description.
-> Results are paginated (default: 20, max: 100). Use offset for subsequent
+> Results are paginated (default: 8, max: 100). Use offset for subsequent
 > pages. Response includes total count and has_more flag.
 
 After:
-> Fuzzy search tools across connected MCPs. Ranked results. Paginated
-> (default: 20, max: 100). Use offset for next page. Response includes
+> Find a tool on the connected MCPs by what it does. Ranked. Paginated
+> (default: 8, max: 100). Use offset for next page. Response includes
 > total and has_more.
 
 ---

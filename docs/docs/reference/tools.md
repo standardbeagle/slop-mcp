@@ -6,6 +6,9 @@ sidebar_position: 2
 
 SLOP MCP exposes 8 meta-tools that provide access to all connected MCPs.
 
+At start the server also sends instructions: the MCPs behind it, up to six tool names
+of each, and how to call one.
+
 ## search_tools
 
 Search for tools across all connected MCPs.
@@ -16,10 +19,13 @@ Search for tools across all connected MCPs.
 |------|------|----------|-------------|
 | `query` | string | No | Search query (fuzzy matched) |
 | `mcp_name` | string | No | Filter to specific MCP |
+| `limit` | integer | No | Max results (default: 8, max: 100) |
+| `offset` | integer | No | Results to skip |
 
 ### Response
 
-Returns matching tools with their schemas:
+Each hit has the first line of its description and its arguments, enough to call
+`execute_tool` next. Required arguments come first; `?` marks an optional one:
 
 ```json
 {
@@ -28,12 +34,19 @@ Returns matching tools with their schemas:
       "name": "calculate",
       "description": "Evaluate mathematical expressions",
       "mcp_name": "math-mcp",
-      "input_schema": { ... }
+      "args": "(expression: string, precision?: int)"
     }
   ],
-  "total": 1
+  "total": 1,
+  "limit": 8,
+  "offset": 0,
+  "has_more": false
 }
 ```
+
+Use `get_metadata` with `mcp_name` and `tool_name` for the full description and schema
+of one tool. When nothing matches, `hint` names the MCPs that were searched, and those
+whose tools are not known yet, such as one that is still connecting.
 
 ### Examples
 
@@ -238,11 +251,15 @@ Get full metadata for connected MCPs.
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `mcp_name` | string | No | Filter to specific MCP |
-| `file_path` | string | No | Write output to file |
+| `tool_name` | string | No | One tool in full (use with `mcp_name`) |
+| `verbose` | boolean | No | Full descriptions and schemas for every tool |
+| `file_path` | string | No | Write full metadata to file |
 
 ### Response
 
-Returns comprehensive metadata:
+Each tool is listed with the first line of its description and its arguments. With
+`mcp_name` and `tool_name`, or `verbose`, it has the full description and
+`input_schema` instead of `args`:
 
 ```json
 {
@@ -255,7 +272,7 @@ Returns comprehensive metadata:
         {
           "name": "calculate",
           "description": "...",
-          "input_schema": { ... }
+          "args": "(expression: string, precision?: int)"
         }
       ],
       "prompts": [],

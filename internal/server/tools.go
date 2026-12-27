@@ -18,7 +18,7 @@ func (s *Server) registerTools() {
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name:        "search_tools",
-			Description: "Fuzzy search tools across connected MCPs. Ranked results. Paginated (default: 20, max: 100). Use offset for next page. Response includes total and has_more.",
+			Description: "Find a tool on the connected MCPs by what it does. Use one to three plain words. Ranked. Each hit shows its arguments (? = optional), so execute_tool can follow. Paginated (default: 8, max: 100). Use offset for next page. Response includes total and has_more.",
 			InputSchema: searchToolsInputSchema,
 		},
 		s.wrapSearchTools,
@@ -28,7 +28,7 @@ func (s *Server) registerTools() {
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name:        "execute_tool",
-			Description: "Execute tool on MCP server. Passes parameters through. Returns underlying MCP response as-is.",
+			Description: "Run a tool found with search_tools. Pass its arguments in parameters, named as its args name them. Returns underlying MCP response as-is.",
 			InputSchema: executeToolInputSchema,
 		},
 		s.wrapExecuteTool,
@@ -38,7 +38,7 @@ func (s *Server) registerTools() {
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name: "run_slop",
-			Description: `Execute SLOP script with access to all registered MCPs. Inline script or file path. Returns final expression value as text.
+			Description: `Run several tool calls in one SLOP script: use it for three or more calls, or to count, sum or filter answers. Has access to all registered MCPs. Inline script or file path. Returns final expression value as text.
 
 Call MCP tools as mcp_name.tool_name(param: value). Example patterns:
 
@@ -103,7 +103,7 @@ Use slop_reference to browse built-in functions (map, filter, reduce, json_parse
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name:        "get_metadata",
-			Description: "Metadata for connected MCPs. Compact by default (names+descriptions). verbose=true for full schemas. mcp_name+tool_name for single-tool schema.",
+			Description: "List the tools of one MCP (mcp_name), or show one tool in full (mcp_name+tool_name). Compact by default (one line and arguments per tool). verbose=true for full descriptions and schemas.",
 			InputSchema: getMetadataInputSchema,
 		},
 		s.wrapGetMetadata,
