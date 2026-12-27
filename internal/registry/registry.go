@@ -89,6 +89,9 @@ type ToolInfo struct {
 	Description string         `json:"description"`
 	MCPName     string         `json:"mcp_name"`
 	InputSchema map[string]any `json:"input_schema,omitempty"`
+	// Args is the schema as a call's argument list, set in lists that leave
+	// the schema out (see Signature).
+	Args string `json:"args,omitempty"`
 	// SourceDescription holds the original upstream description when an
 	// override has been applied to Description (set by buildIndex).
 	// Empty when Description is the upstream description. Never serialized.

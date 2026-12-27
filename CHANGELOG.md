@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Releases carry `memory-cli` and checksums.** `memory-cli` is built for the same six platforms as `slop-mcp`, and `SHA256SUMS` lists the checksum of every file. Until now `memory-cli` had to be built from a checkout. Check a download with `sha256sum --ignore-missing -c SHA256SUMS`.
+- **A search without a hit says what was searched.** `search_tools` answered an empty list also while an MCP was still connecting. `hint` now names the MCPs with their tool counts, and those whose tools are not known yet.
+
+### Changed
+
+- **`search_tools` and the lists of `get_metadata` give one line and the arguments per tool.** They gave the whole description, which some servers use for a manual, and left the arguments out, so that every call needed another step. Each tool now has `args`, such as `(limit: int, text?: string)`, and the first line of its description, 200 characters at most. `get_metadata` with `mcp_name` and `tool_name`, or with `verbose`, gives the full description and schema as before.
+- **`search_tools` returns 8 hits by default instead of 20.** Use `limit` and `offset` for more.
 
 ## [0.18.0] - 2026-12-26
 

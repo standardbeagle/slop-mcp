@@ -25,7 +25,7 @@ import (
 )
 
 // DefaultSearchLimit is the default maximum number of tools to return from search_tools.
-const DefaultSearchLimit = 20
+const DefaultSearchLimit = 8
 
 // MaxSearchLimit is the maximum allowed limit for search_tools.
 const MaxSearchLimit = 100
@@ -74,7 +74,7 @@ func preflightEnabled() bool {
 type SearchToolsInput struct {
 	Query   string `json:"query,omitempty" jsonschema:"Search query for tool names and descriptions"`
 	MCPName string `json:"mcp_name,omitempty" jsonschema:"Filter to a specific MCP server"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum number of results to return (default: 20, max: 100)"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum number of results to return (default: 8, max: 100)"`
 	Offset  int    `json:"offset,omitempty" jsonschema:"Number of results to skip for pagination (default: 0)"`
 }
 
@@ -85,6 +85,8 @@ type SearchToolsOutput struct {
 	Limit   int                 `json:"limit"`    // Limit applied
 	Offset  int                 `json:"offset"`   // Offset applied
 	HasMore bool                `json:"has_more"` // True if more results available
+	// Hint says what was searched when nothing matched.
+	Hint string `json:"hint,omitempty"`
 }
 
 // overrideView carries the resolved override state for a single tool.
@@ -207,12 +209,14 @@ func (s *Server) handleSearchTools(
 		}
 	}
 
-	// Progressive disclosure: search returns names + descriptions only. Full
-	// input_schema is withheld here (it can be thousands of tokens per page)
-	// and fetched on demand via get_metadata verbose=true. Nil the field on the
-	// value copies; the shared index maps are left untouched.
-	for i := range tools {
-		tools[i].InputSchema = nil
+	// Progressive disclosure: a hit is one line and its arguments. The full
+	// description and schema can be thousands of tokens per page; get_metadata
+	// gives them for one tool.
+	listTools(tools)
+
+	hint := ""
+	if total == 0 {
+		hint = s.nothingFoundHint()
 	}
 
 	return nil, SearchToolsOutput{
@@ -221,6 +225,7 @@ func (s *Server) handleSearchTools(
 		Limit:   limit,
 		Offset:  offset,
 		HasMore: offset+len(tools) < total,
+		Hint:    hint,
 	}, nil
 }
 
@@ -1017,16 +1022,13 @@ func (s *Server) handleGetMetadata(
 	// Inline path. Determine if we should include full schemas:
 	// - Always include if verbose=true
 	// - Include if querying a specific tool (mcp_name + tool_name both specified)
-	// - Otherwise strip input_schema to reduce output size
+	// - Otherwise list each tool as one line and its arguments
 	includeSchemas := input.Verbose || (input.MCPName != "" && input.ToolName != "")
 
 	if !includeSchemas {
-		// Strip input schemas from tools to reduce output size,
-		// preserving override/stale metadata computed above.
+		// Override/stale metadata computed above stays.
 		for i := range metadata {
-			for j := range metadata[i].Tools {
-				metadata[i].Tools[j].InputSchema = nil
-			}
+			listTools(metadata[i].Tools)
 		}
 	}
 

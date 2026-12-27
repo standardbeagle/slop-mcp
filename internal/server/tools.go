@@ -18,7 +18,7 @@ func (s *Server) registerTools() {
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name:        "search_tools",
-			Description: "Fuzzy search tools across connected MCPs. Ranked results. Paginated (default: 20, max: 100). Use offset for next page. Response includes total and has_more.",
+			Description: "Fuzzy search tools across connected MCPs. Ranked results. Each hit shows its arguments (? = optional), so execute_tool can follow. Paginated (default: 8, max: 100). Use offset for next page. Response includes total and has_more.",
 			InputSchema: searchToolsInputSchema,
 		},
 		s.wrapSearchTools,
@@ -103,7 +103,7 @@ Use slop_reference to browse built-in functions (map, filter, reduce, json_parse
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name:        "get_metadata",
-			Description: "Metadata for connected MCPs. Compact by default (names+descriptions). verbose=true for full schemas. mcp_name+tool_name for single-tool schema.",
+			Description: "Metadata for connected MCPs. Compact by default (one line and arguments per tool). verbose=true for full descriptions and schemas. mcp_name+tool_name for one tool in full.",
 			InputSchema: getMetadataInputSchema,
 		},
 		s.wrapGetMetadata,

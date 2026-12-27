@@ -20,7 +20,7 @@ var searchToolsInputSchema = json.RawMessage(`{
 		},
 		"limit": {
 			"type": "integer",
-			"description": "Max results (default: 20, max: 100)"
+			"description": "Max results (default: 8, max: 100)"
 		},
 		"offset": {
 			"type": "integer",
@@ -159,7 +159,7 @@ var getMetadataInputSchema = json.RawMessage(`{
 		},
 		"verbose": {
 			"type": "boolean",
-			"description": "Include full input schemas (default: false; always included for mcp_name+tool_name queries)"
+			"description": "Include full descriptions and input schemas (default: false; always included for mcp_name+tool_name queries)"
 		}
 	},
 	"additionalProperties": false

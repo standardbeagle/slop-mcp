@@ -1,0 +1,62 @@
+package server
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/standardbeagle/slop-mcp/internal/registry"
+)
+
+// maxListedDescription bounds a tool's description in a list, in characters. Some
+// servers put a whole manual there; get_metadata for the one tool gives it in full.
+const maxListedDescription = 200
+
+// listTools turns tools into list entries: the first line of the description, and
+// the arguments as a signature instead of the schema, so that execute_tool can
+// follow at once. The entries are changed in place, the schema maps are not.
+func listTools(tools []registry.ToolInfo) {
+	for i := range tools {
+		tools[i].Args = registry.Signature(tools[i].InputSchema)
+		tools[i].InputSchema = nil
+		tools[i].Description = firstLine(tools[i].Description)
+	}
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line = strings.TrimSpace(line)
+	if utf8.RuneCountInString(line) <= maxListedDescription {
+		return line
+	}
+	return string([]rune(line)[:maxListedDescription-1]) + "…"
+}
+
+// nothingFoundHint says what a search without a hit could have looked through: the
+// MCPs with their tool counts, and the state of those whose tools are not known
+// (yet), as "nothing matched" and "not connected" need different next steps.
+func (s *Server) nothingFoundHint() string {
+	mcps := s.registry.List()
+	if len(mcps) == 0 {
+		return "No MCP is configured. Add one with manage_mcps, action register."
+	}
+	sort.Slice(mcps, func(i, j int) bool { return mcps[i].Name < mcps[j].Name })
+
+	parts := make([]string, len(mcps))
+	unknown := false
+	for i, status := range mcps {
+		if status.ToolCount > 0 || status.Connected {
+			parts[i] = fmt.Sprintf("%s (%d tools)", status.Name, status.ToolCount)
+			continue
+		}
+		unknown = true
+		parts[i] = fmt.Sprintf("%s (tools not known: %s)", status.Name, firstLine(status.Error))
+	}
+	hint := "Nothing matched. MCPs: " + strings.Join(parts, ", ") +
+		". Search with other words, or list one MCP with mcp_name and no query."
+	if unknown {
+		hint += " One that is still connecting can be searched in a moment."
+	}
+	return hint
+}

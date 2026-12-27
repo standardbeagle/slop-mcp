@@ -55,9 +55,9 @@ func TestHandleSearchTools_Pagination_DefaultLimit(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Nil(t, result)
 	assert.Equal(t, 50, output.Total, "total should be all matching tools")
-	assert.Equal(t, 20, output.Limit, "should use default limit")
+	assert.Equal(t, DefaultSearchLimit, output.Limit, "should use default limit")
 	assert.Equal(t, 0, output.Offset, "offset should be 0")
-	assert.Len(t, output.Tools, 20, "should return default limit tools")
+	assert.Len(t, output.Tools, DefaultSearchLimit, "should return default limit tools")
 	assert.True(t, output.HasMore, "should have more results")
 }
 
