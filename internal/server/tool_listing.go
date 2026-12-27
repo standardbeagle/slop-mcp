@@ -15,13 +15,22 @@ const maxListedDescription = 200
 
 // listTools turns tools into list entries: the first line of the description, and
 // the arguments as a signature instead of the schema, so that execute_tool can
-// follow at once. The entries are changed in place, the schema maps are not.
+// follow at once. Tools that get_metadata cannot show in full keep their whole
+// description. The entries are changed in place, the schema maps are not.
 func listTools(tools []registry.ToolInfo) {
 	for i := range tools {
 		tools[i].Args = registry.Signature(tools[i].InputSchema)
 		tools[i].InputSchema = nil
-		tools[i].Description = firstLine(tools[i].Description)
+		if inMetadata(tools[i].MCPName) {
+			tools[i].Description = firstLine(tools[i].Description)
+		}
 	}
+}
+
+// inMetadata reports whether get_metadata covers the tools under this name: it
+// asks the MCPs, not the local command-line and custom tools.
+func inMetadata(mcpName string) bool {
+	return mcpName != "cli" && mcpName != "_custom"
 }
 
 func firstLine(text string) string {
