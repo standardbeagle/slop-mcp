@@ -58,7 +58,7 @@ func requiredNames(schema map[string]any) []string {
 // them, the field names of an object that declares them, else the schema's type.
 func signatureType(property any) string {
 	prop, _ := property.(map[string]any)
-	if values, ok := prop["enum"].([]any); ok && len(values) > 0 {
+	if values := allowedValues(prop); len(values) > 0 {
 		texts := make([]string, 0, len(values))
 		for _, value := range values {
 			if text, err := json.Marshal(value); err == nil {
@@ -90,4 +90,19 @@ func signatureType(property any) string {
 	default:
 		return kind
 	}
+}
+
+// allowedValues reads a property's enum, in either form requiredNames meets.
+func allowedValues(prop map[string]any) []any {
+	switch list := prop["enum"].(type) {
+	case []any:
+		return list
+	case []string:
+		values := make([]any, len(list))
+		for i, value := range list {
+			values[i] = value
+		}
+		return values
+	}
+	return nil
 }

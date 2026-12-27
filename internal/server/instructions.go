@@ -63,9 +63,13 @@ func (s *Server) instructions() string {
 		}
 		entries[i] = name + " (" + strings.Join(shown, ", ") + ")"
 	}
-	list := strings.Join(entries, "; ")
-	if len(list) > maxInstructions {
-		list = strings.Join(names, ", ")
+	text := instructionText(strings.Join(entries, "; "))
+	if len(text) > maxInstructions {
+		text = instructionText(strings.Join(names, ", "))
 	}
-	return "MCP servers behind this one: " + list + ".\n" + howToCall
+	return text
+}
+
+func instructionText(mcps string) string {
+	return "MCP servers behind this one: " + mcps + ".\n" + howToCall
 }

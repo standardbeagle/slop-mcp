@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The descriptions of `search_tools`, `get_metadata`, `execute_tool` and `run_slop` say when to use them.**
 
-- **`search_tools` and the lists of `get_metadata` give one line and the arguments per tool.** They gave the whole description, which some servers use for a manual, and left the arguments out, so that every call needed another step. Each tool now has `args`, such as `(limit: int, text?: string)`, and the first line of its description, 200 characters at most. `get_metadata` with `mcp_name` and `tool_name`, or with `verbose`, gives the full description and schema as before. Command-line and custom tools keep their whole description, as `get_metadata` does not list them.
+- **`search_tools` and the lists of `get_metadata` give one line and the arguments per tool.** They gave the whole description, which some servers use for a manual, and left the arguments out, so that every call needed another step. Each tool now has `args`, such as `(limit: int, text?: string)`, and the first line of its description, 200 characters at most. `get_metadata` with `mcp_name` and `tool_name`, or with `verbose`, gives the full description and schema as before. Command-line and custom tools keep their whole description, as `get_metadata` does not list them. `slop-mcp mcp metadata` prints full descriptions and the schemas, which it left out until now.
 - **`search_tools` returns 8 hits by default instead of 20.** Use `limit` and `offset` for more.
 
 ## [0.18.0] - 2026-12-26

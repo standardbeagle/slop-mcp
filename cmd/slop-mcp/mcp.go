@@ -1839,10 +1839,12 @@ func cmdMCPMetadata(args []string) {
 	}
 }
 
+// metadataEndpoint asks for full metadata: without verbose the server lists each
+// tool as one line.
 func metadataEndpoint(opts mcpMetadataOptions) string {
-	endpoint := fmt.Sprintf("http://localhost:%d/metadata", opts.port)
+	endpoint := fmt.Sprintf("http://localhost:%d/metadata?verbose=true", opts.port)
 	if opts.mcpName != "" {
-		endpoint += "?mcp_name=" + url.QueryEscape(opts.mcpName)
+		endpoint += "&mcp_name=" + url.QueryEscape(opts.mcpName)
 	}
 	return endpoint
 }
