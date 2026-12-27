@@ -50,7 +50,13 @@ func TestInstructions_StayShortWithManyMCPs(t *testing.T) {
 	if got := s.instructions(); got != "" {
 		t.Errorf("no MCP, no instructions; got %q", got)
 	}
+	// At 34 the list alone is just below the limit, and the whole text above it.
 	for i := range 60 {
+		if i == 34 {
+			if got := s.instructions(); len(got) > maxInstructions || !strings.Contains(got, "mcp-33") {
+				t.Errorf("34 MCPs: %d bytes, want at most %d with every MCP", len(got), maxInstructions)
+			}
+		}
 		name := fmt.Sprintf("mcp-%02d", i)
 		s.registry.SetConfigured(config.MCPConfig{Name: name})
 		s.registry.AddToolsForTesting(name, []registry.ToolInfo{{Name: strings.Repeat("long_tool_name_", 5)}})

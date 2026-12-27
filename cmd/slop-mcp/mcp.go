@@ -1791,10 +1791,7 @@ func cmdMCPMetadata(args []string) {
 		return
 	}
 
-	endpoint := fmt.Sprintf("http://localhost:%d/metadata", opts.port)
-	if opts.mcpName != "" {
-		endpoint += "?mcp_name=" + url.QueryEscape(opts.mcpName)
-	}
+	endpoint := metadataEndpoint(opts)
 
 	resp, err := getFromServer(endpoint, 60*time.Second)
 	if err != nil {
@@ -1840,6 +1837,14 @@ func cmdMCPMetadata(args []string) {
 		}
 		fmt.Println(string(formattedData))
 	}
+}
+
+func metadataEndpoint(opts mcpMetadataOptions) string {
+	endpoint := fmt.Sprintf("http://localhost:%d/metadata", opts.port)
+	if opts.mcpName != "" {
+		endpoint += "?mcp_name=" + url.QueryEscape(opts.mcpName)
+	}
+	return endpoint
 }
 
 type mcpMetadataOptions struct {

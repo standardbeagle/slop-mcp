@@ -34,12 +34,15 @@ func TestSignature(t *testing.T) {
 	}
 }
 
-func TestSignature_RequiredFromCLITool(t *testing.T) {
+func TestSignature_CLIToolSchema(t *testing.T) {
 	schema := map[string]any{
-		"properties": map[string]any{"path": map[string]any{"type": "string"}},
-		"required":   []string{"path"},
+		"properties": map[string]any{
+			"path":   map[string]any{"type": "string"},
+			"format": map[string]any{"type": "string", "enum": []string{"json", "text"}},
+		},
+		"required": []string{"path"},
 	}
-	if got, want := Signature(schema), "(path: string)"; got != want {
+	if got, want := Signature(schema), `(path: string, format?: "json"|"text")`; got != want {
 		t.Errorf("Signature() = %s, want %s", got, want)
 	}
 	if got := Signature(nil); got != "()" {
