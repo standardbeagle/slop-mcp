@@ -150,7 +150,7 @@ join(", ", words)
 
 # Pipe MCP results through transforms
 repos = github.list_repos(org: "anthropics") | map((r) -> {"name": r["name"], "stars": r["stargazers_count"]})
-repos | filter((r) -> r["stars"] > 100) | sorted((a, b) -> b["stars"] - a["stars"])
+repos | filter((r) -> r["stars"] > 100)
 ```
 
 ## MCP Tool Calls
@@ -419,7 +419,7 @@ time_add(now(), "1h")              # Add duration
 ```python
 base64_encode("hello")   # "aGVsbG8="
 base64_decode("aGVsbG8=") # "hello"
-url_encode("a b")        # "a%20b"
+url_encode("a b")        # "a+b"
 url_decode("a%20b")      # "a b"
 html_escape("<div>")     # "&lt;div&gt;"
 ```
@@ -478,7 +478,7 @@ assert_none(optional_value)
 # Fetch issues from GitHub, sync critical ones to Linear, notify Slack
 issues = github.list_issues(repo: "org/app", state: "open")
 
-critical = issues | filter((i) -> "critical" in i["labels"]) | sorted((a, b) -> b["created_at"] > a["created_at"])
+critical = issues | filter((i) -> "critical" in i["labels"])
 
 for issue in critical:
     linear.create_issue(
