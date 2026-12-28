@@ -109,7 +109,7 @@ func TestRecipes_Run(t *testing.T) {
 			rt := builtins.NewRuntime()
 			defer rt.Close()
 			builtins.RegisterSlopSearch(rt)
-			builtins.RegisterSession(rt, builtins.NewSessionStore())
+			builtins.RegisterSession(t.Context(), rt, builtins.NewSessionStore())
 			server := &echo{}
 			rt.RegisterExternalService("my-server", server)
 
@@ -154,7 +154,7 @@ func TestTransformPipeline_DefaultData(t *testing.T) {
 	require.NoError(t, err)
 	rt := builtins.NewRuntime()
 	defer rt.Close()
-	builtins.RegisterSession(rt, builtins.NewSessionStore())
+	builtins.RegisterSession(t.Context(), rt, builtins.NewSessionStore())
 	_, err = builtins.RunScriptContext(t.Context(), rt, script)
 	require.NoError(t, err)
 }
@@ -165,7 +165,7 @@ func TestMonitorMultiCheck_PrintsOnlyChanges(t *testing.T) {
 	require.NoError(t, err)
 	rt := builtins.NewRuntime()
 	defer rt.Close()
-	builtins.RegisterSession(rt, builtins.NewSessionStore())
+	builtins.RegisterSession(t.Context(), rt, builtins.NewSessionStore())
 	builtins.RegisterMemory(t.Context(), rt, builtins.NewMemoryStoreWithDir(t.TempDir()))
 	rt.RegisterExternalService("my-server", &echo{})
 

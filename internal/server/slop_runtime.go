@@ -61,7 +61,7 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 
 	// Thread-safe session store (overrides SLOP's default store_*).
 	if s.sessionStore != nil {
-		builtins.RegisterSession(rt, s.sessionStore)
+		builtins.RegisterSession(ctx, rt, s.sessionStore)
 	}
 
 	// Persistent memory functions.

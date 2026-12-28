@@ -8,6 +8,9 @@
 // the write itself, which waits for nobody. It can also end after a save made in time, while the script goes on;
 // the caller is then told "stopped" of a script that did save. Only a save that begins after the end is ruled out.
 //
+// store_set, store_update and store_delete change values that no other process holds: the same with the bank free
+// from the start (SessionStore.change in internal/builtins/session.go).
+//
 //   statewalk check models/races/memory-save-timeout-race.kdl --variants
 //
 // The forced order is TestMemoryWrites_EndWithTheScript in internal/builtins/memory_lock_test.go.

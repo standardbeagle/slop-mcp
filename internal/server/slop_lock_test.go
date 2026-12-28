@@ -185,3 +185,14 @@ func TestSlopLock_WaitingDoesNotUseUpTheTime(t *testing.T) {
 	require.True(t, ok)
 	assert.False(t, deadline.Before(unlocked.Add(defaultSlopExecutionTimeout)))
 }
+
+// A stopped script goes on for a while. It must not change the session's values then.
+func TestSlopRuntime_AStoppedScriptChangesNoSessionValue(t *testing.T) {
+	s := mockServer(nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	rt := s.newSlopRuntime(ctx)
+	defer rt.Close()
+	_, err := rt.Execute(`store_set("key", 1)`)
+	require.ErrorContains(t, err, context.Canceled.Error())
+}
