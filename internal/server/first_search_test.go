@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -31,6 +33,12 @@ func pingMCP(t *testing.T, name string, gate <-chan struct{}, gone *atomic.Bool)
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
+		// The server sees that a client has gone only after the body was read.
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		select {
 		case <-gate:
 			handler.ServeHTTP(w, r)
