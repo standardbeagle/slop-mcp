@@ -5,6 +5,7 @@ import "encoding/json"
 // Config represents the merged configuration from user and project sources.
 type Config struct {
 	MCPs map[string]MCPConfig
+	LLM  LLMConfig
 }
 
 // MCPConfig represents a single MCP server configuration.

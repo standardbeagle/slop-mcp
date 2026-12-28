@@ -80,6 +80,7 @@ func cmdRun(args []string) {
 	// The script's MCPs. Each one connects on its first call.
 	reg := configuredRegistry(cfg)
 	defer reg.Close()
+	server.RegisterLLM(ctx, rt, cfg.LLM, reg)
 	server.RegisterMCPServices(ctx, rt, reg, logging.Default())
 
 	// Execute script under the timeout/signal context.

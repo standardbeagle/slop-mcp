@@ -292,6 +292,10 @@ var SlopReference = []SlopFunction{
 	{Name: "indent", Category: "template", Signature: "indent(text, spaces)", Description: "Indents all lines by spaces", Example: `indent("hello\nworld", 4)`, Returns: "string", Tags: []string{"slop-mcp"}},
 	{Name: "dedent", Category: "template", Signature: "dedent(text)", Description: "Removes common leading whitespace", Example: `dedent("  hello\n  world")`, Returns: "string", Tags: []string{"slop-mcp"}},
 	{Name: "wrap", Category: "template", Signature: "wrap(text, width)", Description: "Wraps text at specified width", Example: `wrap("long text here", 40)`, Returns: "string", Tags: []string{"slop-mcp"}},
+
+	// Language model functions (slop-mcp additions)
+	{Name: "llm.call", Category: "llm", Signature: "llm.call(prompt: string, schema: type, agent: string, system: string, provider: string, model: string, tools: list, messages: list, temperature: number, max_tokens: int, max_rounds: int)", Description: "Asks a language model from the llm block of the config. Returns its text, or with schema a value of that shape. Only prompt or messages is required. The model can use the MCP tools named in tools, and no others", Example: `llm.call(prompt: text, schema: {title: "string", urgent: "bool"})`, Returns: "any", Tags: []string{"slop-mcp"}},
+	{Name: "llm.last", Category: "llm", Signature: "llm.last()", Description: "Says how the script's last llm.call went: provider, model, rounds, stop_reason, input_tokens and output_tokens. None before the first answer", Example: `llm.last()["output_tokens"]`, Returns: "map", Tags: []string{"slop-mcp"}},
 }
 
 // RegisterSlopSearch registers the slop_search built-in function.

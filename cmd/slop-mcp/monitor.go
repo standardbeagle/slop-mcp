@@ -97,6 +97,7 @@ func cmdMonitor(args []string) {
 	// The script's MCPs. Each one connects on its first call.
 	reg := configuredRegistry(cfg)
 	defer reg.Close()
+	server.RegisterLLM(ctx, rt, cfg.LLM, reg)
 	server.RegisterMCPServices(ctx, rt, reg, logging.Default())
 
 	// Execute the monitor script under ctx so SIGINT/timeout stops it —

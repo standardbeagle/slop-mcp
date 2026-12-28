@@ -127,7 +127,7 @@ func (s *Server) executeCustomTool(ctx context.Context, ct overrides.CustomTool,
 	// Hold the script lock across construction and execution (see
 	// builtins.LockScript). Released exactly once when execution truly ends, via
 	// executeSlopWithContext's worker.
-	execCtx, cancel, relOnce, err := beginSlopExec(ctx, ct.Body)
+	execCtx, cancel, relOnce, err := beginSlopExec(ctx, ct.Body, s.scriptTimeout())
 	if err != nil {
 		return nil, err
 	}

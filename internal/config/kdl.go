@@ -28,6 +28,7 @@ const (
 // KDLConfig is the raw KDL structure for unmarshaling.
 type KDLConfig struct {
 	MCPs []KDLMCPConfig `kdl:"mcp,multiple"`
+	LLMs []KDLLLMConfig `kdl:"llm,multiple"`
 }
 
 // KDLMCPConfig represents an MCP node in KDL.
@@ -448,6 +449,14 @@ func ParseKDLConfig(data string, source Source) (*Config, error) {
 			Dynamic:             m.Dynamic,
 			Source:              source,
 		}
+	}
+
+	for _, block := range kdlCfg.LLMs {
+		llm, err := block.toLLMConfig()
+		if err != nil {
+			return nil, err
+		}
+		cfg.LLM = mergeLLM(cfg.LLM, llm)
 	}
 
 	return cfg, nil

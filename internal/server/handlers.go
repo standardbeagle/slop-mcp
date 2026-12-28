@@ -403,7 +403,7 @@ func (s *Server) handleRunSlop(
 	// Some scripts must run alone (see builtins.LockScript). The lock is released
 	// exactly once by executeSlopWithContext's worker when execution truly ends
 	// (which, on timeout, may be after this handler has already returned).
-	execCtx, cancel, relOnce, err := beginSlopExec(ctx, script)
+	execCtx, cancel, relOnce, err := beginSlopExec(ctx, script, s.scriptTimeout())
 	if err != nil {
 		return nil, RunSlopOutput{}, err
 	}

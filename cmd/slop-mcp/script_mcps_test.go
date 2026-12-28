@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,6 +61,37 @@ func TestScriptMCPs_KeepTheEnvironment(t *testing.T) {
 			require.NoError(t, err, "stderr: %s", stderr.String())
 			require.Contains(t, string(out), "PATH set: true")
 			require.NotContains(t, stderr.String(), "no-such-command-here", "a server the script does not call is not started")
+		})
+	}
+}
+
+// Both commands ask the model of the project's config.
+func TestScripts_CallALanguageModel(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":"key %t"},"finish_reason":"stop"}]}`, r.Header.Get("Authorization") == "Bearer k-1")
+	}))
+	defer provider.Close()
+	home, project := t.TempDir(), t.TempDir()
+	config := fmt.Sprintf("llm {\n    provider \"test\" {\n        base_url %q\n        api_key_env \"SLOP_TEST_KEY\"\n        model \"m\"\n    }\n}\n", provider.URL)
+	require.NoError(t, os.WriteFile(filepath.Join(project, ".slop-mcp.kdl"), []byte(config), 0o600))
+
+	for name, args := range map[string][]string{
+		"run":     {"run", "--timeout=60s", "-e", `llm.call("hi")`},
+		"monitor": {"monitor", "--timeout=60s", "-e", `print(llm.call("hi"))`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command(exe, args...)
+			cmd.Dir = project
+			cmd.Env = append(os.Environ(), "SLOP_TEST_MAIN=1", "SLOP_TEST_KEY=k-1", "HOME="+home, "USERPROFILE="+home,
+				"XDG_CONFIG_HOME="+filepath.Join(home, "config"), "XDG_CACHE_HOME="+filepath.Join(home, "cache"),
+				"XDG_RUNTIME_DIR="+home)
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			require.NoError(t, err, "stderr: %s", stderr.String())
+			require.Contains(t, string(out), "key true")
 		})
 	}
 }

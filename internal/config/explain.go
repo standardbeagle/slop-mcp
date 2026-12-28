@@ -14,17 +14,27 @@ import (
 	"github.com/sblinch/kdl-go/document"
 )
 
-// mcpProperties are the properties an mcp block may have, from KDLMCPConfig.
-var mcpProperties = func() []string {
+// The entries a block may have.
+var (
+	mcpProperties   = kdlNames[KDLMCPConfig]()
+	llmEntries      = kdlNames[KDLLLMConfig]()
+	llmPropertiesOf = map[string][]string{
+		"provider": kdlNames[KDLLLMProvider](),
+		"agent":    kdlNames[KDLLLMAgent](),
+	}
+)
+
+// kdlNames returns the names in the kdl tags of T.
+func kdlNames[T any]() []string {
 	var names []string
-	t := reflect.TypeFor[KDLMCPConfig]()
+	t := reflect.TypeFor[T]()
 	for i := range t.NumField() {
 		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("kdl"), ","); name != "" {
 			names = append(names, name)
 		}
 	}
 	return names
-}()
+}
 
 // propertyHints says what to write instead of a property that slop-mcp once had
 // or that its documentation once showed.
@@ -48,8 +58,14 @@ func explainConfigError(data string, err error) error {
 		if name == "import" {
 			return fmt.Errorf("import is not a config entry; run `slop-mcp mcp add-from-claude-desktop` or `slop-mcp mcp add-from-claude-code` once instead")
 		}
+		if name == "llm" {
+			if err := explainLLM(node); err != nil {
+				return err
+			}
+			continue
+		}
 		if name != "mcp" {
-			return fmt.Errorf("unknown entry %q: only mcp blocks are allowed here", name)
+			return fmt.Errorf("unknown entry %q: only mcp and llm blocks are allowed here", name)
 		}
 		mcp := mcpLabel(node)
 		// The parser also takes properties on the mcp line: mcp "a" command="b".
@@ -98,6 +114,37 @@ func explainProperty(mcp, name string, args int) error {
 	}
 	if name == "command" && args > 1 {
 		return fmt.Errorf(`%s: command takes the program only; put its arguments in args "..." "..."`, mcp)
+	}
+	return nil
+}
+
+func explainLLM(llm *document.Node) error {
+	for _, block := range llm.Children {
+		name := nodeName(block)
+		known, ok := llmPropertiesOf[name]
+		if !ok {
+			return fmt.Errorf("llm: unknown entry %q (known: %s)", name, strings.Join(llmEntries, ", "))
+		}
+		label := "llm " + name
+		if len(block.Arguments) > 0 {
+			label = fmt.Sprintf("%s %q", label, block.Arguments[0].ValueString())
+		}
+		properties := make([]string, 0, len(block.Children)+block.Properties.Len())
+		for _, child := range block.Children {
+			properties = append(properties, nodeName(child))
+		}
+		for property := range block.Properties.Unordered() {
+			properties = append(properties, matchName(property))
+		}
+		sort.Strings(properties)
+		for _, property := range properties {
+			if property == "api_key" {
+				return fmt.Errorf("%s: a key does not belong in this file; name the environment variable that holds it: api_key_env \"...\"", label)
+			}
+			if property != "name" && !slices.Contains(known, property) {
+				return fmt.Errorf("%s: unknown property %q (known: %s)", label, property, strings.Join(known, ", "))
+			}
+		}
 	}
 	return nil
 }
