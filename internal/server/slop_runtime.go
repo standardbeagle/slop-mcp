@@ -26,7 +26,7 @@ import (
 func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 	rt := builtins.NewRuntimeWithConfig(slop.Config{
 		MaxIterations: 100000,
-		MaxDuration:   int64(defaultSlopExecutionTimeout / time.Second),
+		MaxDuration:   int64(s.scriptTimeout() / time.Second),
 	})
 
 	rt.RegisterBuiltin("print", func(args []slop.Value, kwargs map[string]slop.Value) (slop.Value, error) {
@@ -69,6 +69,7 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 		builtins.RegisterMemory(ctx, rt, s.memoryStore)
 	}
 
+	RegisterLLM(ctx, rt, s.llmConfig(), s.registry)
 	RegisterMCPServices(ctx, rt, s.registry, s.logger)
 
 	// CLI tools as a service (accessible as cli.tool_name() in scripts).
@@ -115,12 +116,12 @@ func sleepDuration(args []slop.Value) (d time.Duration, ok bool) {
 // beginSlopExec waits until script may run (see builtins.LockScript) and then
 // starts its time: waiting for another script must not use it up. release may be
 // called more than once.
-func beginSlopExec(ctx context.Context, script string) (execCtx context.Context, cancel context.CancelFunc, release func(), err error) {
+func beginSlopExec(ctx context.Context, script string, timeout time.Duration) (execCtx context.Context, cancel context.CancelFunc, release func(), err error) {
 	release, err = builtins.LockScript(ctx, script)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	execCtx, cancel = context.WithTimeout(ctx, defaultSlopExecutionTimeout)
+	execCtx, cancel = context.WithTimeout(ctx, timeout)
 	return execCtx, cancel, release, nil
 }
 

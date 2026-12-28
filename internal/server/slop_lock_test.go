@@ -171,7 +171,7 @@ func TestSlopLock_WaitingDoesNotUseUpTheTime(t *testing.T) {
 	}
 	started := make(chan start, 1)
 	go func() {
-		ctx, cancel, release, err := beginSlopExec(caller, runsBeside)
+		ctx, cancel, release, err := beginSlopExec(caller, runsBeside, defaultSlopExecutionTimeout)
 		started <- start{ctx, cancel, release, err}
 	}()
 	<-caller.used // it waits, or has set a deadline

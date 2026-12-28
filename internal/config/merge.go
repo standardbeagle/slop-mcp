@@ -10,6 +10,7 @@ func Merge(user, project *Config) *Config {
 		for name, cfg := range user.MCPs {
 			merged.MCPs[name] = cfg
 		}
+		merged.LLM = mergeLLM(merged.LLM, user.LLM)
 	}
 
 	// Override with project config
@@ -17,6 +18,7 @@ func Merge(user, project *Config) *Config {
 		for name, cfg := range project.MCPs {
 			merged.MCPs[name] = cfg
 		}
+		merged.LLM = mergeLLM(merged.LLM, project.LLM)
 	}
 
 	return merged
