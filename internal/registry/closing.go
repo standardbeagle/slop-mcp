@@ -118,7 +118,15 @@ func (c *mcpConnection) close(limit time.Duration) error {
 	return fmt.Errorf("still closing after %s", limit)
 }
 
-// closeAll closes the connections of one MCP, which takes no longer than one.
+// retire takes a connection out of use. Until it is closed, Close has to know of
+// it, or its server stays behind when slop-mcp ends meanwhile. Callers hold r.mu.
+func (r *Registry) retire(name string, conn *mcpConnection) {
+	delete(r.connections, name)
+	r.closing[conn] = name
+}
+
+// closeAll closes retired connections of one MCP, which takes no longer than
+// one. Afterwards nothing of them is left to end, also of one it gave up on.
 func (r *Registry) closeAll(name string, conns []*mcpConnection) {
 	var wg sync.WaitGroup
 	for _, conn := range conns {
@@ -129,16 +137,19 @@ func (r *Registry) closeAll(name string, conns []*mcpConnection) {
 				// Debug level: expected during shutdown, errors stored in state for status queries
 				r.logger.Debug("error closing MCP session", "mcp_name", name, "error", err)
 			}
+			r.mu.Lock()
+			delete(r.closing, conn)
+			r.mu.Unlock()
 		}()
 	}
 	wg.Wait()
 }
 
-// failedConnections lists the connections of an MCP that failed and are still
-// closing. Callers hold r.mu.
-func (r *Registry) failedConnections(name string) []*mcpConnection {
+// closingConnections lists the connections of an MCP that are out of use and
+// still closing. Callers hold r.mu.
+func (r *Registry) closingConnections(name string) []*mcpConnection {
 	var conns []*mcpConnection
-	for conn, owner := range r.failed {
+	for conn, owner := range r.closing {
 		if owner == name {
 			conns = append(conns, conn)
 		}

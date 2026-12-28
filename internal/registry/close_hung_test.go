@@ -155,6 +155,9 @@ func TestDisconnect_GivesUpOnAServerThatNeverCloses(t *testing.T) {
 	go func() { done <- r.Disconnect(context.Background(), "stuck") }()
 	require.NoError(t, receive(t, done, "waits for good"))
 	assert.Equal(t, StateDisconnected, r.GetState("stuck"))
+
+	go func() { done <- r.closeWithin(time.Minute) }()
+	require.NoError(t, receive(t, done, "the shutdown waits again for a server that was given up"))
 }
 
 // The SDK kills a process only after the session's calls are over, and it cannot

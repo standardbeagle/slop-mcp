@@ -106,3 +106,35 @@ func TestClose_GivesUpOnAServerThatNeverCloses(t *testing.T) {
 		t.Fatal("Close waits for good")
 	}
 }
+
+// slop-mcp may end while a server that nobody uses any more is still closing.
+// Close has to wait for it, and to end it at the limit, or it stays behind.
+func TestClose_KnowsOfAServerThatIsBeingClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end  func(*testing.T, *Registry) error
+		left string
+	}{
+		"disconnect": {func(_ *testing.T, r *Registry) error { return r.Disconnect(context.Background(), "srv") }, "srv"},
+		"unregister": {func(_ *testing.T, r *Registry) error { return r.Unregister(context.Background(), "srv") }, "srv"},
+		"reconnect":  {func(_ *testing.T, r *Registry) error { return reconnectToNothing(r) }, "srv"},
+		// The attempt to connect the new server is not over either.
+		"replace": {func(t *testing.T, r *Registry) error {
+			return r.Connect(context.Background(), fakeMCP(t, "srv", "serve", "0s"))
+		}, "srv, srv"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := newTestRegistryWithCache(t)
+			release := make(chan struct{})
+			closing := connectSlowServer(t, r, "srv", release)
+			ended := make(chan error, 1)
+			go func() { ended <- tc.end(t, r) }()
+			receive(t, closing, "the server is not closed")
+
+			// Long enough for the server that replaces it to close.
+			err := r.closeWithin(200 * time.Millisecond)
+			close(release)
+			require.NoError(t, receive(t, ended, "waits for good"))
+			assert.ErrorContains(t, err, "still closing after 200ms: "+tc.left)
+		})
+	}
+}
