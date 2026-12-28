@@ -53,18 +53,20 @@ func (s *Server) nothingFoundHint() string {
 	sort.Slice(mcps, func(i, j int) bool { return mcps[i].Name < mcps[j].Name })
 
 	parts := make([]string, len(mcps))
-	unknown := false
 	for i, status := range mcps {
-		if status.ToolCount > 0 || status.Connected {
-			parts[i] = fmt.Sprintf("%s (%d tools)", status.Name, status.ToolCount)
+		if count, known := s.registry.KnownTools(status.Name); known {
+			parts[i] = fmt.Sprintf("%s (%d tools)", status.Name, count)
 			continue
 		}
-		unknown = true
-		parts[i] = fmt.Sprintf("%s (tools not known: %s)", status.Name, firstLine(status.Error))
+		reason := firstLine(status.Error)
+		if reason == "" { // connected, but it did not list them
+			reason = "listing them failed"
+		}
+		parts[i] = fmt.Sprintf("%s (tools not known: %s)", status.Name, reason)
 	}
 	hint := "Nothing matched. MCPs: " + strings.Join(parts, ", ") +
 		". Search with other words, or list one MCP with mcp_name and no query."
-	if unknown {
+	if s.registry.Connecting("") {
 		hint += " One that is still connecting can be searched in a moment."
 	}
 	return hint

@@ -79,10 +79,13 @@ func TestSearchTools_NothingFoundNamesTheMCPs(t *testing.T) {
 	if err != nil || out.Total != 0 {
 		t.Fatalf("total %d, err %v", out.Total, err)
 	}
-	for _, want := range []string{"helpdesk (tools not known: not connected", "in a moment"} {
+	for _, want := range []string{"helpdesk (tools not known: not connected", "studio (1 tools)"} {
 		if !strings.Contains(out.Hint, want) {
 			t.Errorf("hint %q lacks %q", out.Hint, want)
 		}
+	}
+	if strings.Contains(out.Hint, "in a moment") {
+		t.Errorf("nothing is connecting, but the hint says to wait: %q", out.Hint)
 	}
 	data, _ := json.Marshal(out)
 	if !strings.Contains(string(data), `"hint"`) {

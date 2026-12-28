@@ -291,6 +291,7 @@ type Registry struct {
 	toolSettle        time.Duration             // defaultToolSettle, shorter in tests
 	backoff           func(int) time.Duration   // calculateBackoff, controlled by tests
 	renewals          map[renewalKey]*renewal   // logins being refreshed
+	startupPasses     atomic.Int32              // ConnectFromConfig calls in progress
 }
 
 // newRegistry initialises a Registry and seeds the atomic index pointer.
@@ -2928,6 +2929,8 @@ const startupConnects = 4
 // connected meanwhile keeps its session, and one the user has unregistered
 // stays away.
 func (r *Registry) ConnectFromConfig(ctx context.Context, cfg *config.Config) error {
+	r.startupPasses.Add(1)
+	defer r.startupPasses.Add(-1)
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, startupConnects)
 	for _, mcpCfg := range cfg.MCPs {
