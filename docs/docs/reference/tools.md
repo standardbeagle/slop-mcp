@@ -345,14 +345,12 @@ tax_rate = 0.08
 result = math.calculate(expression: format("100 * (1 + {})", tax_rate))
 
 # Conditionals
-if result > 100 {
+if result > 100:
     slack.post_message(channel: "#alerts", text: format("High value: {}", result))
-}
 
 # Loops
-for item in items {
+for item in items:
     processor.process(data: item)
-}
 
 # Pipes
 [1, 2, 3, 4, 5] | filter((x) -> x > 2) | map((x) -> x * 10)

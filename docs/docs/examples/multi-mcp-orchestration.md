@@ -275,14 +275,14 @@ Root cause: Connection pool exhausted.
 For repeatable multi-MCP workflows, use SLOP scripts:
 
 ```python
-// scripts/deploy-and-notify.slop
+# scripts/deploy-and-notify.slop
 version = store_get("VERSION")
 
-// Build and push
+# Build and push
 docker.build(context: ".", tag: format("myapp:{}", version))
 docker.push(image: format("myapp:{}", version))
 
-// Deploy and wait
+# Deploy and wait
 kubernetes.apply(
     manifest: "./k8s/deployment.yaml",
     set: {"image.tag": version}
@@ -292,13 +292,13 @@ kubernetes.wait(
     condition: "available"
 )
 
-// Notify team
+# Notify team
 slack.post_message(
     channel: "#deployments",
     text: format("Deployed myapp:{} to production", version)
 )
 
-// Create release
+# Create release
 github.create_release(
     tag: format("v{}", version),
     generate_notes: true

@@ -90,43 +90,40 @@ not x    # Logical NOT
 
 # Membership
 x in list     # Contains
-x not in list # Not contains
+not (x in list) # Not contains
 ```
 
 ### Control Flow
 
 ```python
 # Conditionals
-if x > 0 {
+if x > 0:
     emit("positive")
-} else if x < 0 {
+elif x < 0:
     emit("negative")
-} else {
+else:
     emit("zero")
-}
 
 # For loops
-for item in items {
+for item in items:
     emit(item)
-}
 
-for i in range(0, 10) {
+for i in range(0, 10):
     emit(i)
-}
 
-# While loops
-while x > 0 {
+# Bounded loop with break
+for _ in range(0, 100):
+    if x <= 0:
+        break
     x = x - 1
-}
 ```
 
 ### Functions
 
 ```python
 # Define a function
-fn greet(name) {
+def greet(name):
     return format("Hello, {}!", name)
-}
 
 # Lambda expressions
 double = (x) -> x * 2
@@ -147,18 +144,13 @@ The `|` operator passes the result of the left expression as the first argument 
 # Result: [30, 40, 50]
 
 # String processing pipeline
-"hello world foo bar"
-  | split(" ")
-  | filter((w) -> len(w) > 3)
-  | map((w) -> upper(w))
-  | join(", ")
+words = "hello world foo bar" | split(" ") | filter((w) -> len(w) > 3) | map((w) -> upper(w))
+join(", ", words)
 # Result: "HELLO, WORLD"
 
 # Pipe MCP results through transforms
-github.list_repos(org: "anthropics")
-  | map((r) -> {"name": r["name"], "stars": r["stargazers_count"]})
-  | filter((r) -> r["stars"] > 100)
-  | sorted((a, b) -> b["stars"] - a["stars"])
+repos = github.list_repos(org: "anthropics") | map((r) -> {"name": r["name"], "stars": r["stargazers_count"]})
+repos | filter((r) -> r["stars"] > 100) | sorted((a, b) -> b["stars"] - a["stars"])
 ```
 
 ## MCP Tool Calls
@@ -177,9 +169,7 @@ files = filesystem.list_directory(path: "/src")
 content = filesystem.read_file(path: "config.json")
 
 # Cross-MCP chaining with pipes
-github.list_issues(repo: "org/app", state: "open")
-  | filter((i) -> "critical" in i["labels"])
-  | map((i) -> i["title"])
+github.list_issues(repo: "org/app", state: "open") | filter((i) -> "critical" in i["labels"]) | map((i) -> i["title"])
 ```
 
 ### Multi-MCP Orchestration
@@ -191,10 +181,9 @@ Chain operations across multiple MCPs in a single script:
 config = filesystem.read_file(path: "deps.json")
 deps = json_parse(config) | map((d) -> d["name"])
 
-for dep in deps {
+for dep in deps:
     info = github.get_repo(owner: "npm", repo: dep)
     emit(name: dep, stars: info["stargazers_count"])
-}
 ```
 
 ### Dynamic MCP Calls
@@ -237,10 +226,9 @@ With SLOP: 1 round-trip, intermediate data stays out of context
 run_slop script='
   issues = github.list_issues(repo: "org/app", state: "open")
   critical = issues | filter((i) -> "critical" in i["labels"])
-  for issue in critical {
+  for issue in critical:
       linear.create_issue(title: issue["title"], priority: 1)
       slack.post_message(channel: "#incidents", text: issue["title"])
-  }
   emit(synced: len(critical))
 '
 # Agent sees only: {"synced": 3}
@@ -289,7 +277,7 @@ entries = mem_list("project")
 
 SLOP includes built-in recipe templates for common patterns:
 
-```python
+```bash
 # List available recipes
 run_slop recipe="list"
 
@@ -313,7 +301,7 @@ len("hello")           # 5
 upper("hello")         # "HELLO"
 lower("HELLO")         # "hello"
 split("a,b,c", ",")    # ["a", "b", "c"]
-join(["a", "b"], "-")  # "a-b"
+join("-", ["a", "b"])  # "a-b"
 replace("hello", "l", "x")  # "hexxo"
 strip("  hi  ")        # "hi"
 contains("hello", "ell")    # true
@@ -343,7 +331,7 @@ zip([1, 2], ["a", "b"]) # [[1, "a"], [2, "b"]]
 ```python
 map([1, 2, 3], (x) -> x * 2)  # [2, 4, 6]
 filter([1, 2, 3, 4], (x) -> x % 2 == 0)  # [2, 4]
-reduce([1, 2, 3], 0, (acc, x) -> acc + x)  # 6
+reduce([1, 2, 3], (acc, x) -> acc + x, 0)  # 6
 all([2, 4, 6], (x) -> x % 2 == 0)  # true
 any([1, 2, 3], (x) -> x > 2)       # true
 group_by(["apple", "banana", "apricot"], (s) -> first(s))
@@ -490,11 +478,9 @@ assert_none(optional_value)
 # Fetch issues from GitHub, sync critical ones to Linear, notify Slack
 issues = github.list_issues(repo: "org/app", state: "open")
 
-critical = issues
-  | filter((i) -> "critical" in i["labels"])
-  | sorted((a, b) -> b["created_at"] > a["created_at"])
+critical = issues | filter((i) -> "critical" in i["labels"]) | sorted((a, b) -> b["created_at"] > a["created_at"])
 
-for issue in critical {
+for issue in critical:
     linear.create_issue(
         title: issue["title"],
         description: issue["body"],
@@ -504,7 +490,6 @@ for issue in critical {
         channel: "#incidents",
         text: format("Synced: {}", issue["title"])
     )
-}
 
 emit(synced: len(critical), total: len(issues))
 ```

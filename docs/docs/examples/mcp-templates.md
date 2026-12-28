@@ -21,7 +21,7 @@ by_package = group_by(symbols, (s) -> s["package"])
 
 # Build a summary per package
 summary = []
-for pkg in keys(by_package) {
+for pkg in keys(by_package):
     items = by_package[pkg]
     structs = filter(items, (s) -> contains(s["kind"], "struct"))
     interfaces = filter(items, (s) -> contains(s["kind"], "interface"))
@@ -30,7 +30,6 @@ for pkg in keys(by_package) {
         "structs": len(structs),
         "interfaces": len(interfaces)
     })
-}
 
 # Persist for future sessions
 mem_save("codebase", "architecture", summary,
@@ -62,20 +61,16 @@ file = figma.get_file(file_key: "abc123XYZ")
 components = file["document"]["children"]
 
 # Transform into design tokens
-colors = components
-    | filter((c) -> startswith(c["name"], "Colors/"))
-    | map((c) -> {
-        "name": replace(c["name"], "Colors/", ""),
-        "hex": c["fills"][0]["color"]
-    })
+colors = components | filter((c) -> startswith(c["name"], "Colors/")) | map((c) -> {
+    "name": replace(c["name"], "Colors/", ""),
+    "hex": c["fills"][0]["color"]
+})
 
-typography = components
-    | filter((c) -> startswith(c["name"], "Typography/"))
-    | map((c) -> {
-        "name": replace(c["name"], "Typography/", ""),
-        "size": c["style"]["fontSize"],
-        "family": c["style"]["fontFamily"]
-    })
+typography = components | filter((c) -> startswith(c["name"], "Typography/")) | map((c) -> {
+    "name": replace(c["name"], "Typography/", ""),
+    "size": c["style"]["fontSize"],
+    "family": c["style"]["fontFamily"]
+})
 
 tokens = {"colors": colors, "typography": typography}
 
@@ -121,13 +116,10 @@ merged = prs | filter((p) -> p["merged_at"] != none)
 
 # Fetch sprint data from Linear
 sprint = linear.get_active_cycle(team: "engineering")
-completed = sprint["issues"]
-    | filter((i) -> i["state"]["name"] == "Done")
+completed = sprint["issues"] | filter((i) -> i["state"]["name"] == "Done")
 
 # Build summary
-pr_authors = merged
-    | map((p) -> p["user"]["login"])
-    | unique()
+pr_authors = merged | map((p) -> p["user"]["login"]) | unique()
 
 summary = {
     "prs_merged": len(merged),
@@ -150,7 +142,7 @@ email.send(
     subject: format("Weekly Digest: {} PRs, {} stories", len(merged), len(completed)),
     body: format(
         "PRs merged: {}\nContributors: {}\nStories completed: {}\nSee #releases for charts.",
-        len(merged), join(pr_authors, ", "), len(completed)
+        len(merged), join(", ", pr_authors), len(completed)
     )
 )
 
@@ -170,30 +162,27 @@ processed = []
 errors = []
 start = 0
 
-if checkpoint != none {
+if checkpoint != none:
     processed = checkpoint["processed"]
     errors = checkpoint["errors"]
     start = len(processed)
-}
 
 # Repos to process
 repos = ["org/api", "org/frontend", "org/docs", "org/infra", "org/mobile"]
 labels = ["priority:high", "priority:medium", "priority:low"]
 
-for i in range(start, len(repos)) {
+for i in range(start, len(repos)):
     repo = repos[i]
 
-    for label in labels {
+    for label in labels:
         result = github.create_label(
             repo: repo,
             name: label,
             color: "ededed"
         )
 
-        if has_key(result, "error") {
+        if has_key(result, "error"):
             errors = append(errors, {"repo": repo, "label": label, "error": result["error"]})
-        }
-    }
 
     processed = append(processed, repo)
 
@@ -202,7 +191,6 @@ for i in range(start, len(repos)) {
         "processed": processed,
         "errors": errors
     }, description: "Label sync progress")
-}
 
 emit(
     processed: len(processed),
