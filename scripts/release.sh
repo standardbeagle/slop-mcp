@@ -91,6 +91,10 @@ else
     log_info "$SERVER_GO already at version $VERSION"
 fi
 
+# The server card on the docs site names the version too
+SERVER_CARD="docs/static/server-card.json"
+sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" "$SERVER_CARD"
+
 # 2. Check CHANGELOG.md has entry for this version
 CHANGELOG="CHANGELOG.md"
 if ! grep -q "## \[$VERSION\]" "$CHANGELOG"; then
@@ -131,7 +135,7 @@ log_info "Build and tests passed"
 
 if ! git diff --quiet --exit-code; then
     log_info "Committing version updates..."
-    git add internal/server/server.go
+    git add internal/server/server.go "$SERVER_CARD"
     git commit -m "chore: update serverVersion to $VERSION for release
 
 Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>"

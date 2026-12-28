@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A server card.** The docs site serves `server-card.json`, which describes slop-mcp in the format of [MCP Server Cards](https://modelcontextprotocol.io/seps/2127-mcp-server-cards), and its pages point to the site's catalogue for [Agentic Resource Discovery](https://agenticresourcediscovery.org/spec/), so that indexes can list slop-mcp.
 - **Scripts can call a language model.** Add an `llm` block with a `provider` to the config, and `llm.call(prompt: "...")` in a script returns the model's text, or with `schema` a checked value of that shape. Any address that answers OpenAI's chat completions requests works, a local one too. The model can use the MCP tools that the call names in `tools`, and no others. An `agent` in the config is a named set of defaults, and `llm.last()` tells what a call used. While a model is configured, a script of `run_slop` may take 5 minutes instead of 30 seconds.
 - **Releases carry `memory-cli` and checksums.** `memory-cli` is built for the same six platforms as `slop-mcp`, and `SHA256SUMS` lists the checksum of every file. Until now `memory-cli` had to be built from a checkout. Check a download with `sha256sum --ignore-missing -c SHA256SUMS`.
 - **A search without a hit says what was searched.** `search_tools` answered an empty list also while an MCP was still connecting. `hint` now names the MCPs with their tool counts, and those whose tools are not known yet.
