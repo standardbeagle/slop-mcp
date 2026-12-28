@@ -1,6 +1,10 @@
 package builtins
 
-import "github.com/standardbeagle/slop/pkg/slop"
+import (
+	"context"
+
+	"github.com/standardbeagle/slop/pkg/slop"
+)
 
 // reservedNames is derived once from a reference runtime that has every SLOP
 // builtin plus every builtin this project registers. Membership is checked via
@@ -36,7 +40,7 @@ func buildReservedNames() *slop.Runtime {
 	RegisterJWT(rt)
 	RegisterTemplate(rt)
 	RegisterSession(rt, NewSessionStore())
-	RegisterMemory(rt, NewMemoryStore())
+	RegisterMemory(context.Background(), rt, NewMemoryStore())
 	return rt
 }
 

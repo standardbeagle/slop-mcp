@@ -115,7 +115,7 @@ func TestRecipes_Run(t *testing.T) {
 
 			var slept any
 			if NeedsMonitor(recipe.Name) {
-				builtins.RegisterMemory(rt, builtins.NewMemoryStoreWithDir(t.TempDir()))
+				builtins.RegisterMemory(t.Context(), rt, builtins.NewMemoryStoreWithDir(t.TempDir()))
 				rt.RegisterBuiltin("changed", func([]slop.Value, map[string]slop.Value) (slop.Value, error) {
 					return slop.NewBoolValue(true), nil
 				})
@@ -166,7 +166,7 @@ func TestMonitorMultiCheck_PrintsOnlyChanges(t *testing.T) {
 	rt := builtins.NewRuntime()
 	defer rt.Close()
 	builtins.RegisterSession(rt, builtins.NewSessionStore())
-	builtins.RegisterMemory(rt, builtins.NewMemoryStoreWithDir(t.TempDir()))
+	builtins.RegisterMemory(t.Context(), rt, builtins.NewMemoryStoreWithDir(t.TempDir()))
 	rt.RegisterExternalService("my-server", &echo{})
 
 	var printed []any

@@ -89,7 +89,7 @@ func cmdMonitor(args []string) {
 
 	// Register persistent memory (mem_save, mem_load, mem_list, etc.)
 	memStore := builtins.NewMemoryStore()
-	builtins.RegisterMemory(rt, memStore)
+	builtins.RegisterMemory(ctx, rt, memStore)
 
 	// Register monitor-specific built-ins
 	registerMonitorBuiltins(rt)

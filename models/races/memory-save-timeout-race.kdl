@@ -1,0 +1,77 @@
+// A script changes a memory bank that another process holds. Its time ends, the caller is told that the script
+// was stopped, and then the bank gets free. A caller that tries again must not find the change already made.
+//
+// The protection: the wait for the bank ends with the script, and nothing is saved once its time is over
+// (LockContext in internal/filelock/filelock.go, changeBank in internal/builtins/memory.go).
+//
+// Simplified: looking at the time and writing the file is one step here. In the program the time can end during
+// the write itself, which waits for nobody. It can also end after a save made in time, while the script goes on;
+// the caller is then told "stopped" of a script that did save. Only a save that begins after the end is ruled out.
+//
+//   statewalk check models/races/memory-save-timeout-race.kdl --variants
+//
+// The forced order is TestMemoryWrites_EndWithTheScript in internal/builtins/memory_lock_test.go.
+model "memory-save-timeout-race"
+fixture "one-stored-counter"
+
+actor "slop" role="slop"
+
+machine "Value" {
+    state "Old" initial=#true terminal=#true observe="the change is not stored"
+    state "Changed" terminal=#true observe="holds the change"
+    instance "v"
+}
+
+machine "Bank" {
+    state "Held" initial=#true observe="another process has the lock"
+    state "Free" terminal=#true observe="nobody has the lock"
+    instance "k"
+
+    action "release" environment=#true description="the other process is done" {
+        move from="Held" to="Free"
+        roles "slop"
+    }
+}
+
+machine "Script" {
+    state "Waits" initial=#true observe="waits for the bank"
+    state "Saved" terminal=#true observe="has saved its change"
+    state "GaveUp" terminal=#true observe="has ended without a change"
+    instance "s"
+
+    action "save" environment=#true description="gets the lock and saves" {
+        move from="Waits" to="Saved"
+        roles "slop"
+        requires "k is Free and c is Asked" bound=#true
+        effect instance="v" from="Old" to="Changed"
+    }
+    action "give-up" environment=#true description="sees that its time is over" {
+        move from="Waits" to="GaveUp"
+        roles "slop"
+        requires "c is ToldStopped" bound=#true
+    }
+}
+
+machine "Caller" {
+    state "Asked" initial=#true observe="waits for the script"
+    state "ToldStopped" terminal=#true observe="was told that the script was stopped"
+    state "ToldDone" terminal=#true observe="was told that the script is done"
+    instance "c"
+
+    action "time-ends" environment=#true description="the time of the script is over" {
+        move from="Asked" to="ToldStopped"
+        roles "slop"
+        requires "s is Waits" bound=#true
+    }
+    action "script-ends" environment=#true description="gets the result" {
+        move from="Asked" to="ToldDone"
+        roles "slop"
+        requires "s is Saved" bound=#true
+    }
+}
+
+invariant "a-stopped-script-changes-nothing" "c is ToldStopped => v is Old"
+
+variant "waits-without-its-time" expect="a-stopped-script-changes-nothing" description="the wait for the bank does not look at the time of the script" {
+    change "Script.save" "requires" from="k is Free and c is Asked" to="k is Free"
+}
