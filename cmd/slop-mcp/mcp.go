@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -672,26 +673,34 @@ func selectImports(available map[string]config.MCPConfig, names []string, source
 }
 
 // isSlopMCP reports whether an MCP is slop-mcp itself, by its name or by what it
-// runs: the binary, or the package through a runner such as npx or uvx.
+// runs.
 func isSlopMCP(name string, mcp config.MCPConfig) bool {
 	switch strings.ToLower(name) {
 	case "slop-mcp", "slop_mcp", "slopmcp":
 		return true
 	}
-	command, args := programName(mcp.Command), mcp.Args
-	if command == "cmd" { // Windows: cmd /c npx ...
-		for len(args) > 0 && strings.HasPrefix(args[0], "/") {
-			args = args[1:]
-		}
-		if len(args) > 0 {
-			command, args = programName(args[0]), args[1:]
-		}
-	}
-	if command == "slop-mcp" {
+	return runsSlopMCP(mcp.Command, mcp.Args)
+}
+
+// runsSlopMCP reports whether a command runs slop-mcp: the binary, or the package
+// through a runner such as npx, uvx or go run, also from a shell's command line.
+// What a script file runs it cannot tell.
+func runsSlopMCP(command string, args []string) bool {
+	switch command = programName(command); command {
+	case "slop-mcp":
 		return true
-	}
-	switch command {
-	case "npx", "bunx", "uvx", "pipx", "npm", "pnpm", "yarn", "bun", "uv":
+	case "cmd": // Windows: cmd /c npx ...
+		return runsAfter(args, func(arg string) bool { return strings.HasPrefix(arg, "/") })
+	case "env", "exec": // env NAME=value npx ...
+		return runsAfter(args, func(arg string) bool { return strings.HasPrefix(arg, "-") || strings.Contains(arg, "=") })
+	case "sh", "bash", "dash", "zsh", "ksh", "fish": // sh -c "exec npx ...", bash -lc ...
+		c := slices.IndexFunc(args, func(arg string) bool {
+			return strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.HasSuffix(arg, "c")
+		})
+		return c >= 0 && c+1 < len(args) && slices.ContainsFunc(shellCommands(args[c+1]), func(words []string) bool {
+			return runsSlopMCP("env", words) // a command may begin with NAME=value there too
+		})
+	case "npx", "bunx", "uvx", "pipx", "npm", "pnpm", "yarn", "bun", "uv", "go":
 	default:
 		return false
 	}
@@ -704,6 +713,9 @@ func isSlopMCP(name string, mcp config.MCPConfig) bool {
 			i++ // its value is not the package: uvx --python 3.12 slop-mcp
 		case strings.HasPrefix(arg, "-"):
 		case slices.Contains([]string{"exec", "x", "dlx", "tool", "run"}, arg):
+		case command == "go": // a path: ./cmd/slop-mcp, example.com/cmd/slop-mcp@latest
+			path, _, _ := strings.Cut(arg, "@")
+			return programName(strings.TrimRight(path, `/\`)) == "slop-mcp"
 		default:
 			pkg := strings.TrimPrefix(arg, "@standardbeagle/")
 			if version := strings.IndexAny(pkg, "@=<>~!["); version >= 0 {
@@ -715,7 +727,33 @@ func isSlopMCP(name string, mcp config.MCPConfig) bool {
 	return false
 }
 
-// runnerOptionsWithValue are the options of npx, uvx and similar runners that are
+// runsAfter reports whether the command that follows the skipped arguments runs
+// slop-mcp.
+func runsAfter(args []string, skip func(string) bool) bool {
+	i := slices.IndexFunc(args, func(arg string) bool { return !skip(arg) })
+	return i >= 0 && runsSlopMCP(args[i], args[i+1:])
+}
+
+// shellToken is a word of a shell's command line, with its quoted parts, or what
+// separates two commands.
+var shellToken = regexp.MustCompile(`(?:[^\s"';&|]|"[^"]*"|'[^']*')+|[;&|\n]+`)
+
+// shellCommands splits a shell's command line into its commands, and those into
+// words without quotes. Good enough to see which programs run, not to run them.
+func shellCommands(line string) [][]string {
+	commands := [][]string{nil}
+	for _, token := range shellToken.FindAllString(line, -1) {
+		if strings.ContainsAny(token[:1], ";&|\n") {
+			commands = append(commands, nil)
+			continue
+		}
+		last := len(commands) - 1
+		commands[last] = append(commands[last], strings.NewReplacer(`"`, "", "'", "").Replace(token))
+	}
+	return commands
+}
+
+// runnerOptionsWithValue are the options of npx, uvx, go and similar runners that are
 // followed by a value. An option missing here hides the package behind its value.
 var runnerOptionsWithValue = []string{
 	"-p", "--package", "--cache", "--registry", "--prefix", "--userconfig", // npm, npx
@@ -723,6 +761,7 @@ var runnerOptionsWithValue = []string{
 	"--index", "--default-index", "--index-url", "--extra-index-url", "--cache-dir",
 	"--directory", "--project", "--env-file",
 	"--spec", "--pip-args", // pipx
+	"-C", "-tags", "-ldflags", "-gcflags", "-mod", "-modfile", "-exec", // go
 }
 
 // programName returns the name of the program a command path runs, on any system:
