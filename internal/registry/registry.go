@@ -284,7 +284,7 @@ type Registry struct {
 	metadataTimeout   time.Duration             // defaultMetadataTimeout, shorter in tests
 	closeWait         time.Duration             // defaultCloseWait, shorter in tests
 	groupGrace        time.Duration             // defaultGroupGrace, shorter or longer in tests
-	failed            map[*mcpConnection]string // failed connections that are still closing, and their MCP
+	closing           map[*mcpConnection]string // connections out of use that are still closing, and their MCP
 	dials             map[*dial]struct{}        // attempts to connect that are not over
 	pingTimeout       time.Duration             // DefaultHealthCheckTimeout, shorter in tests
 	headerWait        time.Duration             // defaultHeaderWait, shorter in tests
@@ -300,7 +300,7 @@ func newRegistry(r *Registry) *Registry {
 	r.metadataTimeout = defaultMetadataTimeout
 	r.closeWait = defaultCloseWait
 	r.groupGrace = defaultGroupGrace
-	r.failed = make(map[*mcpConnection]string)
+	r.closing = make(map[*mcpConnection]string)
 	r.dials = make(map[*dial]struct{})
 	r.pingTimeout = DefaultHealthCheckTimeout
 	r.headerWait = defaultHeaderWait
@@ -997,6 +997,9 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 		return errRegistryClosed
 	}
 	old := r.connections[cfg.Name]
+	if old != nil {
+		r.retire(cfg.Name, old)
+	}
 	conn := &mcpConnection{
 		session:   session,
 		transport: transport,
@@ -1015,9 +1018,7 @@ func (r *Registry) dialLocked(ctx context.Context, cfg config.MCPConfig, keep bo
 	watch.installed(r.toolSettle, func() { r.refreshTools(cfg.Name, conn) })
 
 	if old != nil {
-		if cerr := old.close(r.closeWait); cerr != nil {
-			r.logger.Debug("error closing replaced MCP session", "mcp_name", cfg.Name, "error", cerr)
-		}
+		r.closeAll(cfg.Name, []*mcpConnection{old})
 	}
 
 	toolCount := r.loadIndex().CountForMCP(cfg.Name)
@@ -1048,7 +1049,7 @@ func (r *Registry) disconnectLocked(name string, next MCPState, asked bool) erro
 
 	var closing []*mcpConnection
 	if asked {
-		closing = r.failedConnections(name)
+		closing = r.closingConnections(name)
 	}
 	conn, ok := r.connections[name]
 	if !ok {
@@ -1068,7 +1069,7 @@ func (r *Registry) disconnectLocked(name string, next MCPState, asked bool) erro
 		}
 	}
 
-	delete(r.connections, name)
+	r.retire(name, conn)
 	delete(r.tools, name)
 
 	r.mu.Unlock()
@@ -1099,11 +1100,11 @@ func (r *Registry) Unregister(ctx context.Context, name string) error {
 		r.mu.Unlock()
 		return fmt.Errorf("MCP not found: %s", name)
 	}
-	closing := r.failedConnections(name)
+	closing := r.closingConnections(name)
 	if conn := r.connections[name]; conn != nil {
 		closing = append(closing, conn)
+		r.retire(name, conn)
 	}
-	delete(r.connections, name)
 	delete(r.tools, name)
 	delete(r.states, name)
 	r.mu.Unlock()
@@ -2108,14 +2109,13 @@ func (r *Registry) dropConnection(ctx context.Context, name string, conn *mcpCon
 		failed.triedLogin = tried
 	}
 	r.states[name] = failed
-	delete(r.connections, name)
-	r.failed[conn] = name
+	r.retire(name, conn)
 	r.mu.Unlock()
 
 	go func() {
 		_ = conn.session.Close()
 		r.mu.Lock()
-		delete(r.failed, conn)
+		delete(r.closing, conn)
 		r.mu.Unlock()
 	}()
 	conn.closeFailed(ctx)
@@ -2249,7 +2249,7 @@ func (r *Registry) closeWithin(limit time.Duration) error {
 	// Mark closed so any connect that is dialing outside the lock right now will
 	// refuse to install its session when it reaches the install critical section.
 	r.closed = true
-	closing := maps.Clone(r.failed)
+	closing := maps.Clone(r.closing)
 	dialing := maps.Clone(r.dials)
 	// Reflect teardown in state so post-Close Status/List do not report a
 	// healthy, connected registry.

@@ -1,13 +1,14 @@
-// slop-mcp ends while an MCP server is still starting: a script's time limit, Ctrl-C, a closed terminal.
+// slop-mcp ends while an MCP server is still starting, or still closing: a script's time limit, Ctrl-C, a closed terminal.
 // The server runs in a process group of its own, so nobody but slop-mcp ends it.
 //
 // The protection: Registry.Close knows of attempts to connect (Registry.dials), gives them up, and waits
-// until nothing of them runs. An attempt that begins later is refused. Not modelled: the 20 s after which
-// Close kills what is left.
+// until nothing of them runs. An attempt that begins later is refused. It also knows of connections that
+// were disconnected, replaced or lost and are not closed yet (Registry.closing). Not modelled: the 20 s
+// after which Close kills what is left.
 //
 //   statewalk check models/races/close-while-connecting-race.kdl --variants
 //
-// The orders are forced in internal/registry/group_unix_test.go and cmd/slop-mcp/script_stop_unix_test.go.
+// The orders are forced in internal/registry/group_unix_test.go, close_race_test.go and cmd/slop-mcp/script_stop_unix_test.go.
 model "close-while-connecting-race"
 fixture "one-starting-server"
 
@@ -18,6 +19,7 @@ machine "Server" {
     state "Dialing" observe="the attempt is registered; no process yet"
     state "Starting" observe="its process runs; the handshake is not over"
     state "Connected" observe="its session is in the registry"
+    state "Leaving" observe="nobody uses its session any more; it is still closing"
     state "Gone" terminal=#true observe="its process group is over"
     instance "s"
 
@@ -35,6 +37,16 @@ machine "Server" {
         move from="Starting" to="Connected"
         roles "slop"
         requires "p is Running" bound=#true
+    }
+    action "disconnect" environment=#true description="disconnected, unregistered, replaced or lost" {
+        move from="Connected" to="Leaving"
+        roles "slop"
+        requires "p is Running" bound=#true
+    }
+    action "closed" environment=#true description="its session is closed, with its group; slop-mcp may be ending by now" {
+        move from="Leaving" to="Gone"
+        roles "slop"
+        requires "p in (Running, Closing)" bound=#true
     }
     action "end" environment=#true description="the attempt or the session is closed, with its group; also a handshake that is over too late" {
         move from="Starting" to="Gone"
@@ -61,8 +73,12 @@ machine "Process" {
     }
 }
 
-invariant "nobody-stays-behind" "count(Process, Exited) == 0 or (count(Server, Starting) == 0 and count(Server, Connected) == 0)"
+invariant "nobody-stays-behind" "count(Process, Exited) == 0 or (count(Server, Starting) == 0 and count(Server, Connected) == 0 and count(Server, Leaving) == 0)"
 
 variant "close-knows-only-connections" expect="nobody-stays-behind" description="an attempt to connect is not waited for" {
     change "Process.exit" "requires" from="s in (NotStarted, Gone)" to="s in (NotStarted, Dialing, Starting, Gone)"
+}
+
+variant "close-forgets-who-was-disconnected" expect="nobody-stays-behind" description="a connection out of use is not waited for" {
+    change "Process.exit" "requires" from="s in (NotStarted, Gone)" to="s in (NotStarted, Leaving, Gone)"
 }

@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A script stopped by its time limit saves nothing to a memory bank afterwards.** While another process held a memory bank, `mem_save`, `mem_update` and `mem_delete` waited for it without an end. The script was reported as timed out and its change was still made once the bank was free, so that a second try counted twice. The wait ends with the script now. Reading a bank no longer waits behind such a save.
 - **A stopped script no longer changes session values.** A script that the client cancelled was reported as stopped, but went on for up to 30 seconds, and its `store_set`, `store_update` and `store_delete` still took effect. They fail now once the script is stopped.
+- **A server that is just being closed no longer stays behind.** When slop-mcp ended while it was still closing a server that had been disconnected, unregistered, reconnected or replaced, it did not wait for it. A server that ignores the end of its input then went on running. The shutdown waits for it now, and ends it after the usual limit.
 
 ## [0.18.0] - 2026-12-26
 
