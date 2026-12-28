@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Scripts can call a language model.** Add an `llm` block with a `provider` to the config, and `llm.call(prompt: "...")` in a script returns the model's text, or with `schema` a checked value of that shape. Any address that answers OpenAI's chat completions requests works, a local one too. The model can use the MCP tools that the call names in `tools`, and no others. An `agent` in the config is a named set of defaults, and `llm.last()` tells what a call used. While a model is configured, a script of `run_slop` may take 5 minutes instead of 30 seconds.
 - **Releases carry `memory-cli` and checksums.** `memory-cli` is built for the same six platforms as `slop-mcp`, and `SHA256SUMS` lists the checksum of every file. Until now `memory-cli` had to be built from a checkout. Check a download with `sha256sum --ignore-missing -c SHA256SUMS`.
 - **A search without a hit says what was searched.** `search_tools` answered an empty list also while an MCP was still connecting. `hint` now names the MCPs with their tool counts, and those whose tools are not known yet.
 - **The first search waits for servers that are still connecting.** When nothing matches, `search_tools` waits up to 3 seconds for them and answers as soon as one of them has a match. Until now the first search of a session often found nothing and had to be repeated.
@@ -23,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`llm.call` no longer makes up its answer.** SLOP's own `llm.call` was reachable in every script without a model behind it, and returned values such as `"mock_string"` and `42`. Without a configured model it is an error now.
 - **A script stopped by its time limit saves nothing to a memory bank afterwards.** While another process held a memory bank, `mem_save`, `mem_update` and `mem_delete` waited for it without an end. The script was reported as timed out and its change was still made once the bank was free, so that a second try counted twice. The wait ends with the script now. Reading a bank no longer waits behind such a save.
 - **A stopped script no longer changes session values.** A script that the client cancelled was reported as stopped, but went on for up to 30 seconds, and its `store_set`, `store_update` and `store_delete` still took effect. They fail now once the script is stopped.
 - **A server that is just being closed no longer stays behind.** When slop-mcp ended while it was still closing a server that had been disconnected, unregistered, reconnected or replaced, it did not wait for it. A server that ignores the end of its input then went on running. The shutdown waits for it now, and ends it after the usual limit.

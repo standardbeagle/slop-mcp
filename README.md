@@ -123,6 +123,47 @@ The `run_slop` tool allows executing structured scripts that can:
 
 This keeps large intermediate data within the execution environment, addressing the token duplication problem.
 
+### Language Models in Scripts
+
+A script can hand a step to a language model with `llm.call`, so that your agent does not read the raw data:
+
+```python
+tickets = helpdesk.list_tickets(state: "open")
+llm.call(
+    prompt: "Which of these is the most urgent?\n" + str(tickets),
+    schema: {id: "int", reason: "string"}
+)
+```
+
+The model comes from an `llm` block in the config. Any address that answers OpenAI's chat completions requests works, a local one too:
+
+```kdl
+llm {
+    provider "openai" {
+        base_url "https://api.openai.com/v1"
+        api_key_env "OPENAI_API_KEY"   // the variable's name, never the key
+        model "gpt-4o-mini"
+    }
+    provider "local" {
+        base_url "http://localhost:11434/v1"
+        model "llama3.2"
+    }
+    agent "triage" {
+        system "You sort support tickets."
+        tools "helpdesk.get_ticket"
+    }
+}
+```
+
+- The first provider that has its key is used. `provider: "local"` in a call or an agent picks one, without a fallback. There is no switch to another provider when a request fails.
+- `agent: "triage"` starts from that agent's settings. What the call names itself wins.
+- The model can use only the MCP tools in `tools`: `"mcp.tool"`, or `"mcp.*"` for all of one MCP. Whatever the model reads can influence which of them it calls, so name only tools you would let it use unasked. `max_rounds` (default 5) limits how often it is asked.
+- With `schema`, an answer of another shape is an error. A name with `?` at its end is optional.
+- `llm.last()` returns the provider, model, rounds and tokens of the last call.
+- With a provider configured, a script of `run_slop` may take 5 minutes instead of 30 seconds.
+
+What a script puts in a prompt goes to that provider. A project's `.slop-mcp.kdl` can add providers and name environment variables, just as it can start commands, so use only projects you trust.
+
 ### Efficient Tool Index
 
 Tools are indexed locally when MCPs connect:
