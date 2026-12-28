@@ -26,6 +26,11 @@ const config = {
 
   headTags: [
     {
+      // Served by standardbeagle.github.io: a catalogue belongs at the domain root.
+      tagName: 'link',
+      attributes: {rel: 'ai-catalog', href: 'https://dev.standardbeagle.com/.well-known/ai-catalog.json'},
+    },
+    {
       tagName: 'meta',
       attributes: {
         name: 'description',

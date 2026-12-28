@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A discovery manifest.** The docs site serves `.well-known/ai-catalog.json`, the catalogue format of [Agentic Resource Discovery](https://agenticresourcediscovery.org/how_to_publish/), so that indexes can list slop-mcp.
+- **A server card.** The docs site serves `server-card.json`, which describes slop-mcp in the format of [MCP Server Cards](https://modelcontextprotocol.io/seps/2127-mcp-server-cards), and its pages point to the site's catalogue for [Agentic Resource Discovery](https://agenticresourcediscovery.org/spec/), so that indexes can list slop-mcp.
 - **Releases carry `memory-cli` and checksums.** `memory-cli` is built for the same six platforms as `slop-mcp`, and `SHA256SUMS` lists the checksum of every file. Until now `memory-cli` had to be built from a checkout. Check a download with `sha256sum --ignore-missing -c SHA256SUMS`.
 - **A search without a hit says what was searched.** `search_tools` answered an empty list also while an MCP was still connecting. `hint` now names the MCPs with their tool counts, and those whose tools are not known yet.
 - **The first search waits for servers that are still connecting.** When nothing matches, `search_tools` waits up to 3 seconds for them and answers as soon as one of them has a match. Until now the first search of a session often found nothing and had to be repeated.

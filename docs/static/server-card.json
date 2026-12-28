@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+  "name": "com.standardbeagle.dev/slop-mcp",
+  "version": "0.18.0",
+  "title": "slop-mcp",
+  "description": "Puts many MCP servers behind a few tools, so that an agent looks up a tool when it needs one.",
+  "websiteUrl": "https://dev.standardbeagle.com/slop-mcp/",
+  "repository": {
+    "url": "https://github.com/standardbeagle/slop-mcp",
+    "source": "github"
+  }
+}
