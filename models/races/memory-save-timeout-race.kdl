@@ -5,7 +5,8 @@
 // (LockContext in internal/filelock/filelock.go, changeBank in internal/builtins/memory.go).
 //
 // Simplified: looking at the time and writing the file is one step here. In the program the time can end during
-// the write itself, which waits for nobody.
+// the write itself, which waits for nobody. It can also end after a save made in time, while the script goes on;
+// the caller is then told "stopped" of a script that did save. Only a save that begins after the end is ruled out.
 //
 //   statewalk check models/races/memory-save-timeout-race.kdl --variants
 //

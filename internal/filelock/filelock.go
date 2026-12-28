@@ -24,8 +24,9 @@ type Unlocker func() error
 // retryLock is how often LockContext looks whether the lock is free.
 const retryLock = 10 * time.Millisecond
 
-// LockContext is Lock with a wait that ends with ctx. It never returns the lock
-// once ctx is done, also when the lock is free. It asks again and again instead
+// LockContext is Lock with a wait that ends with ctx. It does not try for
+// the lock once ctx is done, also when the lock is free; ctx can still end while
+// it gets the lock, so look again before a write that must not come late. It asks again and again instead
 // of waiting in the system call, which cannot be stopped and would take the lock
 // later for a caller that is gone.
 func LockContext(ctx context.Context, path string) (Unlocker, error) {

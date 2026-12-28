@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A script stopped by its time limit saves nothing afterwards.** While another process held a memory bank, `mem_save`, `mem_update` and `mem_delete` waited for it without an end. The script was reported as timed out and its change was still made once the bank was free, so that a second try counted twice. The wait ends with the script now. Reading a bank no longer waits behind such a save.
+- **A script stopped by its time limit saves nothing to a memory bank afterwards.** While another process held a memory bank, `mem_save`, `mem_update` and `mem_delete` waited for it without an end. The script was reported as timed out and its change was still made once the bank was free, so that a second try counted twice. The wait ends with the script now. Reading a bank no longer waits behind such a save.
 
 ## [0.18.0] - 2026-12-26
 
