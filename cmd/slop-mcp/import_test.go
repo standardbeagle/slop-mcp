@@ -30,3 +30,38 @@ func TestSelectImports_LeavesOutSlopMCPItself(t *testing.T) {
 	assert.Equal(t, want, sortedMCPNames(selectImports(available, nil, "test")))
 	assert.Equal(t, want, sortedMCPNames(selectImports(available, []string{"remote", "slop", "with", "files", "npx", "missing"}, "test")))
 }
+
+func TestIsSlopMCP_BehindGoRunAndShells(t *testing.T) {
+	const pkg = "github.com/standardbeagle/slop-mcp/cmd/slop-mcp"
+	for _, tc := range []struct {
+		itself  bool
+		command string
+		args    []string
+	}{
+		{true, "go", []string{"run", pkg + "@latest", "serve"}},
+		{true, "go", []string{"run", "./cmd/slop-mcp/", "serve"}},
+		{true, "/usr/local/go/bin/go", []string{"run", "-C", "/src", "-tags", "mcp_go_client_oauth", "./cmd/slop-mcp"}},
+		{true, "go.exe", []string{"run", `.\cmd\slop-mcp`}},
+		{false, "go", []string{"run", "./cmd/other", "slop-mcp"}},
+		{false, "go", []string{"run", "github.com/standardbeagle/slop-mcp/cmd/memory-cli"}},
+		{false, "go", []string{"run", "-C", "/src/slop-mcp", "./cmd/other"}},
+
+		{true, "sh", []string{"-c", "slop-mcp serve"}},
+		{true, "/bin/bash", []string{"-lc", "exec '/opt/my tools/slop-mcp' serve"}},
+		{true, "bash", []string{"-o", "pipefail", "-c", "cd /src && LOG=1 npx -y @standardbeagle/slop-mcp 2>/dev/null"}},
+		{true, "zsh", []string{"-l", "-c", ". ~/.profile; uvx slop-mcp"}},
+		{true, "sh", []string{"-c", "cd /src\ngo run ./cmd/slop-mcp"}},
+		{true, "sh", []string{"-c", `sh -c "slop-mcp serve"`}},
+		{true, "cmd", []string{"/c", "bash", "-c", "slop-mcp serve"}},
+		{true, "env", []string{"LOG=1", "slop-mcp", "serve"}},
+		{false, "sh", []string{"-c", "other-server --root slop-mcp"}},
+		{false, "sh", []string{"-c", "other-server --note 'first; slop-mcp serve'"}},
+		{false, "sh", []string{"-c", "cd slop-mcp && other-server"}},
+		{false, "bash", []string{"wrapper.sh", "slop-mcp"}},
+		{false, "bash", []string{"-c"}},
+		{false, "bash", []string{"-c", ""}},
+		{false, "env", nil},
+	} {
+		assert.Equal(t, tc.itself, isSlopMCP("srv", config.MCPConfig{Command: tc.command, Args: tc.args}), "%s %q", tc.command, tc.args)
+	}
+}
