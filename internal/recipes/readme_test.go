@@ -50,7 +50,7 @@ func TestReadmes_ScriptsRun(t *testing.T) {
 			run := func(source string) {
 				rt := builtins.NewRuntime()
 				defer rt.Close()
-				builtins.RegisterMemory(rt, memory)
+				builtins.RegisterMemory(t.Context(), rt, memory)
 				for name, server := range map[string]*canned{"gmail": gmail, "lci": lci, "jira": jira, "banana": banana} {
 					rt.RegisterExternalService(name, server)
 				}

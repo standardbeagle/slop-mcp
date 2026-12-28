@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`search_tools` and the lists of `get_metadata` give one line and the arguments per tool.** They gave the whole description, which some servers use for a manual, and left the arguments out, so that every call needed another step. Each tool now has `args`, such as `(limit: int, text?: string)`, and the first line of its description, 200 characters at most. `get_metadata` with `mcp_name` and `tool_name`, or with `verbose`, gives the full description and schema as before. Command-line and custom tools keep their whole description, as `get_metadata` does not list them. `slop-mcp mcp metadata` prints full descriptions and the schemas, which it left out until now.
 - **`search_tools` returns 8 hits by default instead of 20.** Use `limit` and `offset` for more.
 
+### Fixed
+
+- **A script stopped by its time limit saves nothing afterwards.** While another process held a memory bank, `mem_save`, `mem_update` and `mem_delete` waited for it without an end. The script was reported as timed out and its change was still made once the bank was free, so that a second try counted twice. The wait ends with the script now. Reading a bank no longer waits behind such a save.
+
 ## [0.18.0] - 2026-12-26
 
 ### Added

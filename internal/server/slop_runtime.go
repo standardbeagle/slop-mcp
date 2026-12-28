@@ -66,7 +66,7 @@ func (s *Server) newSlopRuntime(ctx context.Context) *slop.Runtime {
 
 	// Persistent memory functions.
 	if s.memoryStore != nil {
-		builtins.RegisterMemory(rt, s.memoryStore)
+		builtins.RegisterMemory(ctx, rt, s.memoryStore)
 	}
 
 	RegisterMCPServices(ctx, rt, s.registry, s.logger)

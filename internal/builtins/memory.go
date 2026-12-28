@@ -1,6 +1,7 @@
 package builtins
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -116,16 +117,19 @@ func (m *MemoryStore) bankPath(bank string) string {
 
 // lockBank acquires a cross-process exclusive lock for a bank file so a
 // load-modify-write sequence is not clobbered by another slop-mcp process or
-// memory-cli writing the same bank concurrently. Callers must hold the
-// in-process store mutex as well and defer the returned Unlocker.
-func (m *MemoryStore) lockBank(bank string) (filelock.Unlocker, error) {
+// memory-cli writing the same bank concurrently. The wait for it ends with ctx.
+func (m *MemoryStore) lockBank(ctx context.Context, bank string) (filelock.Unlocker, error) {
 	if m.baseDir == "" {
 		return nil, fmt.Errorf("memory store base directory not configured")
 	}
 	if err := os.MkdirAll(m.baseDir, 0o755); err != nil {
 		return nil, err
 	}
-	return filelock.Lock(m.bankPath(bank))
+	unlock, err := filelock.LockContext(ctx, m.bankPath(bank))
+	if err != nil {
+		return nil, fmt.Errorf("lock bank %s: %w", bank, err)
+	}
+	return unlock, nil
 }
 
 func (m *MemoryStore) loadBank(bank string) (*memoryBank, error) {
@@ -191,11 +195,51 @@ func (m *MemoryStore) saveBank(bank string, b *memoryBank) error {
 	return atomicfile.WriteFile(m.bankPath(bank), data, 0644)
 }
 
+// changeBank loads a bank, lets change work on it and saves it if change says so,
+// all under the bank's lock. exists is false for a new bank, which change gets
+// empty.
+//
+// Nothing is saved once ctx is done: its script has then been reported as
+// stopped, and a caller that tries again must not find the change made twice.
+func (m *MemoryStore) changeBank(ctx context.Context, bank string, change func(b *memoryBank, exists bool) (save bool)) error {
+	// Not under m.mu, or every reader would wait as well while another process
+	// holds the bank.
+	unlock, err := m.lockBank(ctx, bank)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unlock() }()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	b, err := m.loadBank(bank)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	exists := b != nil
+	if !exists {
+		b = &memoryBank{
+			Meta:    memoryBankMeta{Version: 1, CreatedAt: now},
+			Entries: make(map[string]*memoryEntry),
+		}
+	}
+	if !change(b, exists) {
+		return nil
+	}
+	b.Meta.UpdatedAt = now
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return m.saveBank(bank, b)
+}
+
 // put stores a value under a key and keeps the entry's other metadata, except
 // what kwargs set (description, schema). If unchanged is given, it is asked under
 // the bank's lock whether the entry, nil if there is none, may be replaced; put
 // reports whether it stored the value.
-func (m *MemoryStore) put(bank, key string, v slop.Value, kwargs map[string]slop.Value, unchanged func(*memoryEntry) bool) (bool, error) {
+func (m *MemoryStore) put(ctx context.Context, bank, key string, v slop.Value, kwargs map[string]slop.Value, unchanged func(*memoryEntry) bool) (bool, error) {
 	// Reject error values: ValueToGo turns a SLOP error into a Go error,
 	// which json.Marshal renders as "{}", silently persisting garbage.
 	if _, isErr := v.(*slop.ErrorValue); isErr {
@@ -210,71 +254,37 @@ func (m *MemoryStore) put(bank, key string, v slop.Value, kwargs map[string]slop
 		return false, fmt.Errorf("value for key %q is not serializable: %w", key, err)
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	unlock, err := m.lockBank(bank)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = unlock() }()
-
-	b, err := m.loadBank(bank)
-	if err != nil {
-		return false, err
-	}
-
-	now := time.Now()
-	if b == nil {
-		b = &memoryBank{
-			Meta: memoryBankMeta{
-				Version:   1,
-				CreatedAt: now,
-				UpdatedAt: now,
-			},
-			Entries: make(map[string]*memoryEntry),
+	stored := false
+	err = m.changeBank(ctx, bank, func(b *memoryBank, _ bool) bool {
+		existing := b.Entries[key]
+		if unchanged != nil && !unchanged(existing) {
+			return false
 		}
-	}
-
-	existing := b.Entries[key]
-	if unchanged != nil && !unchanged(existing) {
-		return false, nil
-	}
-	entry := &memoryEntry{
-		Value:     value,
-		UpdatedAt: now,
-	}
-	if existing != nil {
-		entry.CreatedAt = existing.CreatedAt
-		// Preserve existing metadata if not provided in kwargs
-		entry.Description = existing.Description
-		entry.Schema = existing.Schema
-		entry.TTL = existing.TTL // preserve memory-cli TTLs across re-save
-	} else {
-		entry.CreatedAt = now
-	}
-
-	// Apply kwargs: description
-	if v, ok := kwargs["description"]; ok {
-		if sv, ok := v.(*slop.StringValue); ok {
-			entry.Description = sv.Value
+		now := time.Now()
+		entry := &memoryEntry{
+			Value:     value,
+			CreatedAt: now,
+			UpdatedAt: now,
+			Size:      len(valBytes),
 		}
-	}
-	// Apply kwargs: schema
-	if v, ok := kwargs["schema"]; ok {
-		entry.Schema = slop.ValueToGo(v)
-	}
-
-	// Auto-compute size from the serialized value computed above.
-	entry.Size = len(valBytes)
-
-	b.Entries[key] = entry
-	b.Meta.UpdatedAt = now
-
-	if err := m.saveBank(bank, b); err != nil {
-		return false, err
-	}
-	return true, nil
+		if existing != nil {
+			// Keep what kwargs do not set.
+			entry.CreatedAt = existing.CreatedAt
+			entry.Description = existing.Description
+			entry.Schema = existing.Schema
+			entry.TTL = existing.TTL // preserve memory-cli TTLs across re-save
+		}
+		if description, ok := kwargs["description"].(*slop.StringValue); ok {
+			entry.Description = description.Value
+		}
+		if schema, ok := kwargs["schema"]; ok {
+			entry.Schema = slop.ValueToGo(schema)
+		}
+		b.Entries[key] = entry
+		stored = true
+		return true
+	})
+	return stored && err == nil, err
 }
 
 // memorySeen is what an update found: whether there was a value, and its JSON.
@@ -293,7 +303,7 @@ func seeEntry(e *memoryEntry) (memorySeen, error) {
 
 // update changes the value under a key with compute, see updateValue. A missing
 // or expired value counts as absent.
-func (m *MemoryStore) update(bank, key string, absent slop.Value, kwargs map[string]slop.Value, compute func(slop.Value) (slop.Value, error)) (slop.Value, error) {
+func (m *MemoryStore) update(ctx context.Context, bank, key string, absent slop.Value, kwargs map[string]slop.Value, compute func(slop.Value) (slop.Value, error)) (slop.Value, error) {
 	load := func() (memorySeen, slop.Value, error) {
 		m.mu.Lock()
 		b, err := m.loadBank(bank)
@@ -323,7 +333,7 @@ func (m *MemoryStore) update(bank, key string, absent slop.Value, kwargs map[str
 		return throughJSON(value)
 	}
 	return updateValue(load, asLoaded, func(seen memorySeen, value slop.Value) (bool, error) {
-		return m.put(bank, key, value, kwargs, func(e *memoryEntry) bool {
+		return m.put(ctx, bank, key, value, kwargs, func(e *memoryEntry) bool {
 			now, err := seeEntry(e)
 			return err == nil && now == seen
 		})
@@ -331,7 +341,8 @@ func (m *MemoryStore) update(bank, key string, absent slop.Value, kwargs map[str
 }
 
 // RegisterMemory registers persistent memory functions with the SLOP runtime.
-func RegisterMemory(rt *slop.Runtime, store *MemoryStore) {
+// They save nothing once ctx, the context of the script, is done.
+func RegisterMemory(ctx context.Context, rt *slop.Runtime, store *MemoryStore) {
 	rt.RegisterBuiltin("mem_save", func(args []slop.Value, kwargs map[string]slop.Value) (slop.Value, error) {
 		if len(args) < 3 {
 			return nil, fmt.Errorf("mem_save: requires bank, key, value arguments")
@@ -347,7 +358,7 @@ func RegisterMemory(rt *slop.Runtime, store *MemoryStore) {
 		if !ok {
 			return nil, fmt.Errorf("mem_save: key must be a string")
 		}
-		if _, err := store.put(bankName.Value, key.Value, args[2], kwargs, nil); err != nil {
+		if _, err := store.put(ctx, bankName.Value, key.Value, args[2], kwargs, nil); err != nil {
 			return nil, fmt.Errorf("mem_save: %w", err)
 		}
 		return slop.NewNullValue(), nil
@@ -376,7 +387,7 @@ func RegisterMemory(rt *slop.Runtime, store *MemoryStore) {
 		if len(args) > 3 {
 			absent = args[3]
 		}
-		value, err := store.update(bankName.Value, key.Value, absent, kwargs, func(current slop.Value) (slop.Value, error) {
+		value, err := store.update(ctx, bankName.Value, key.Value, absent, kwargs, func(current slop.Value) (slop.Value, error) {
 			return call(args[2], current)
 		})
 		if err != nil {
@@ -447,27 +458,11 @@ func RegisterMemory(rt *slop.Runtime, store *MemoryStore) {
 			return nil, fmt.Errorf("mem_delete: key must be a string")
 		}
 
-		store.mu.Lock()
-		defer store.mu.Unlock()
-
-		unlock, err := store.lockBank(bankName.Value)
+		err := store.changeBank(ctx, bankName.Value, func(b *memoryBank, exists bool) bool {
+			delete(b.Entries, key.Value)
+			return exists
+		})
 		if err != nil {
-			return nil, fmt.Errorf("mem_delete: %w", err)
-		}
-		defer func() { _ = unlock() }()
-
-		b, err := store.loadBank(bankName.Value)
-		if err != nil {
-			return nil, fmt.Errorf("mem_delete: %w", err)
-		}
-		if b == nil {
-			return slop.NewNullValue(), nil
-		}
-
-		delete(b.Entries, key.Value)
-		b.Meta.UpdatedAt = time.Now()
-
-		if err := store.saveBank(bankName.Value, b); err != nil {
 			return nil, fmt.Errorf("mem_delete: %w", err)
 		}
 		return slop.NewNullValue(), nil

@@ -10,7 +10,7 @@ func TestMemSave_RejectsReservedBank(t *testing.T) {
 	dir := t.TempDir()
 	store := NewMemoryStoreWithDir(dir)
 	rt := NewRuntime()
-	RegisterMemory(rt, store)
+	RegisterMemory(t.Context(), rt, store)
 	defer rt.Close()
 
 	_, err := rt.Execute(`mem_save("_slop.overrides", "foo.bar", "v")`)
@@ -26,7 +26,7 @@ func TestMemDelete_RejectsReservedBank(t *testing.T) {
 	dir := t.TempDir()
 	store := NewMemoryStoreWithDir(dir)
 	rt := NewRuntime()
-	RegisterMemory(rt, store)
+	RegisterMemory(t.Context(), rt, store)
 	defer rt.Close()
 
 	_, err := rt.Execute(`mem_delete("_slop.overrides", "foo.bar")`)
@@ -42,7 +42,7 @@ func TestMemReadEntryPoints_RejectReservedBank(t *testing.T) {
 	dir := t.TempDir()
 	store := NewMemoryStoreWithDir(dir)
 	rt := NewRuntime()
-	RegisterMemory(rt, store)
+	RegisterMemory(t.Context(), rt, store)
 	defer rt.Close()
 
 	scripts := map[string]string{
@@ -68,7 +68,7 @@ func TestMemEntryPoints_RejectPathTraversalBankNames(t *testing.T) {
 	dir := t.TempDir()
 	store := NewMemoryStoreWithDir(dir)
 	rt := NewRuntime()
-	RegisterMemory(rt, store)
+	RegisterMemory(t.Context(), rt, store)
 	defer rt.Close()
 
 	bad := `../../evil`

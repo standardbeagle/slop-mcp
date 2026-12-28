@@ -16,7 +16,7 @@ func newMemoryRuntime(t *testing.T) (*slop.Runtime, *MemoryStore) {
 	t.Helper()
 	store := NewMemoryStoreWithDir(t.TempDir())
 	rt := NewRuntime()
-	RegisterMemory(rt, store)
+	RegisterMemory(t.Context(), rt, store)
 	return rt, store
 }
 
@@ -125,14 +125,14 @@ func TestMemoryStore_PersistsAcrossRuntimes(t *testing.T) {
 
 	// First runtime writes
 	rt1 := NewRuntime()
-	RegisterMemory(rt1, store)
+	RegisterMemory(t.Context(), rt1, store)
 	_, err := rt1.Execute(`mem_save("persist", "greeting", "hello")`)
 	require.NoError(t, err)
 	rt1.Close()
 
 	// Second runtime reads
 	rt2 := NewRuntime()
-	RegisterMemory(rt2, store)
+	RegisterMemory(t.Context(), rt2, store)
 	result, err := rt2.Execute(`mem_load("persist", "greeting")`)
 	require.NoError(t, err)
 	assert.Equal(t, "hello", result.(*slop.StringValue).Value)
@@ -406,7 +406,7 @@ func TestMemoryStore_BackwardCompat(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "compat.json"), data, 0644))
 
 	rt := NewRuntime()
-	RegisterMemory(rt, store)
+	RegisterMemory(t.Context(), rt, store)
 	defer rt.Close()
 
 	// Load should work

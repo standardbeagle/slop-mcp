@@ -19,7 +19,7 @@ func updateStores(t *testing.T, test func(t *testing.T, newRuntime func() *slop.
 		dir := t.TempDir()
 		test(t, func() *slop.Runtime {
 			rt := NewRuntime()
-			RegisterMemory(rt, NewMemoryStoreWithDir(dir))
+			RegisterMemory(t.Context(), rt, NewMemoryStoreWithDir(dir))
 			return rt
 		}, `mem_update("bank", "key", `, `mem_load("bank", "key")`, `mem_save("bank", "key", `)
 	})
@@ -125,7 +125,7 @@ func TestUpdate_GivesTheFunctionACopy(t *testing.T) {
 	session, memory := NewSessionStore(), NewMemoryStoreWithDir(t.TempDir())
 	for name, update := range map[string]func() (slop.Value, error){
 		"session": func() (slop.Value, error) { return session.update("key", absent, add) },
-		"memory":  func() (slop.Value, error) { return memory.update("bank", "key", absent, nil, add) },
+		"memory":  func() (slop.Value, error) { return memory.update(t.Context(), "bank", "key", absent, nil, add) },
 	} {
 		for want := 1; want <= 2; want++ {
 			got, err := update()
