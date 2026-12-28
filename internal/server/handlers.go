@@ -140,11 +140,12 @@ func extractParamDescs(inputSchema map[string]any) map[string]string {
 	return out
 }
 
-func (s *Server) handleSearchTools(
-	ctx context.Context,
-	req *mcp.CallToolRequest,
-	input SearchToolsInput,
-) (*mcp.CallToolResult, SearchToolsOutput, error) {
+// searchWait bounds how long a search without a hit waits for MCPs that are still
+// connecting.
+const searchWait = 3 * time.Second
+
+// findTools returns every tool the search matches, before overrides and paging.
+func (s *Server) findTools(input SearchToolsInput) []registry.ToolInfo {
 	tools := s.registry.SearchTools(input.Query, input.MCPName)
 
 	// Include CLI tools if not filtering by specific MCP (or filtering by "cli")
@@ -162,6 +163,25 @@ func (s *Server) handleSearchTools(
 				InputSchema: cliTool.InputSchema,
 			})
 		}
+	}
+	return tools
+}
+
+func (s *Server) handleSearchTools(
+	ctx context.Context,
+	req *mcp.CallToolRequest,
+	input SearchToolsInput,
+) (*mcp.CallToolResult, SearchToolsOutput, error) {
+	tools := s.findTools(input)
+	if len(tools) == 0 {
+		// Right after the start "nothing" may only mean "not yet", and a second
+		// search costs the model more than this wait.
+		waitCtx, cancel := context.WithTimeout(ctx, searchWait)
+		s.registry.AwaitTools(waitCtx, input.MCPName, func() bool {
+			tools = s.findTools(input)
+			return len(tools) > 0
+		})
+		cancel()
 	}
 
 	// Apply overrides to tool descriptions / stale flags.
