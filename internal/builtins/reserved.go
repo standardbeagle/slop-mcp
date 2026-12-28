@@ -39,7 +39,7 @@ func buildReservedNames() *slop.Runtime {
 	RegisterSlopSearch(rt)
 	RegisterJWT(rt)
 	RegisterTemplate(rt)
-	RegisterSession(rt, NewSessionStore())
+	RegisterSession(context.Background(), rt, NewSessionStore())
 	RegisterMemory(context.Background(), rt, NewMemoryStore())
 	return rt
 }

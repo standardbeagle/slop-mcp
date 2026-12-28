@@ -85,7 +85,7 @@ func cmdMonitor(args []string) {
 	builtins.RegisterTemplate(rt)
 
 	// The same store_* functions as in run_slop, store_update among them.
-	builtins.RegisterSession(rt, builtins.NewSessionStore())
+	builtins.RegisterSession(ctx, rt, builtins.NewSessionStore())
 
 	// Register persistent memory (mem_save, mem_load, mem_list, etc.)
 	memStore := builtins.NewMemoryStore()

@@ -27,7 +27,7 @@ func updateStores(t *testing.T, test func(t *testing.T, newRuntime func() *slop.
 		store := NewSessionStore()
 		test(t, func() *slop.Runtime {
 			rt := NewRuntime()
-			RegisterSession(rt, store)
+			RegisterSession(t.Context(), rt, store)
 			return rt
 		}, `store_update("key", `, `store_get("key")`, `store_set("key", `)
 	})
@@ -124,7 +124,7 @@ func TestUpdate_GivesTheFunctionACopy(t *testing.T) {
 	absent := slop.NewListValue(nil)
 	session, memory := NewSessionStore(), NewMemoryStoreWithDir(t.TempDir())
 	for name, update := range map[string]func() (slop.Value, error){
-		"session": func() (slop.Value, error) { return session.update("key", absent, add) },
+		"session": func() (slop.Value, error) { return session.update(t.Context(), "key", absent, add) },
 		"memory":  func() (slop.Value, error) { return memory.update(t.Context(), "bank", "key", absent, nil, add) },
 	} {
 		for want := 1; want <= 2; want++ {
@@ -138,7 +138,7 @@ func TestUpdate_GivesTheFunctionACopy(t *testing.T) {
 		}
 	}
 	// A function that fails after it changed its value has changed nothing.
-	_, err := session.update("key", absent, func(v slop.Value) (slop.Value, error) {
+	_, err := session.update(t.Context(), "key", absent, func(v slop.Value) (slop.Value, error) {
 		_, _ = add(v)
 		return nil, errors.New("no")
 	})
@@ -176,7 +176,7 @@ func TestUpdate_ReturnsWhatItStored(t *testing.T) {
 func TestUpdate_GivesUpWhenOthersNeverStop(t *testing.T) {
 	store := NewSessionStore()
 	n := int64(0)
-	_, err := store.update("key", slop.NewNullValue(), func(slop.Value) (slop.Value, error) {
+	_, err := store.update(t.Context(), "key", slop.NewNullValue(), func(slop.Value) (slop.Value, error) {
 		n++
 		store.mu.Lock()
 		store.data["key"] = slop.NewIntValue(n)

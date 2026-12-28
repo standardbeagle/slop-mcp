@@ -1,6 +1,7 @@
 package builtins
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -33,10 +34,23 @@ func copyValue(v slop.Value) slop.Value {
 	return slop.GoToValue(slop.ValueToGo(v))
 }
 
+// change lets write work on the values. Every change goes through here, and none
+// is made once ctx is done: its script has then been reported as stopped, and a
+// caller that tries again must not find the change made twice.
+func (s *SessionStore) change(ctx context.Context, write func(data map[string]slop.Value)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	write(s.data)
+	return nil
+}
+
 // update changes the value under a key with compute, see updateValue. Every write
 // stores a copy of its own that nothing changes afterwards, so the value is
 // unchanged exactly if the same copy, or none, is still there.
-func (s *SessionStore) update(key string, absent slop.Value, compute func(slop.Value) (slop.Value, error)) (slop.Value, error) {
+func (s *SessionStore) update(ctx context.Context, key string, absent slop.Value, compute func(slop.Value) (slop.Value, error)) (slop.Value, error) {
 	load := func() (slop.Value, slop.Value, error) {
 		s.mu.RLock()
 		seen, exists := s.data[key]
@@ -46,21 +60,22 @@ func (s *SessionStore) update(key string, absent slop.Value, compute func(slop.V
 		}
 		return seen, copyValue(seen), nil
 	}
-	return updateValue(load, compute, func(seen, value slop.Value) (bool, error) {
-		stored := copyValue(value)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.data[key] != seen {
-			return false, nil
-		}
-		s.data[key] = stored
-		return true, nil
+	return updateValue(load, compute, func(seen, value slop.Value) (stored bool, err error) {
+		value = copyValue(value)
+		err = s.change(ctx, func(data map[string]slop.Value) {
+			if data[key] == seen {
+				data[key] = value
+				stored = true
+			}
+		})
+		return stored, err
 	})
 }
 
 // RegisterSession overrides the SLOP runtime's store_* functions with
-// thread-safe versions backed by the given SessionStore.
-func RegisterSession(rt *slop.Runtime, store *SessionStore) {
+// thread-safe versions backed by the given SessionStore. Those that change a value
+// fail once ctx, the script's, is done.
+func RegisterSession(ctx context.Context, rt *slop.Runtime, store *SessionStore) {
 	rt.RegisterBuiltin("store_get", func(args []slop.Value, kwargs map[string]slop.Value) (slop.Value, error) {
 		if len(args) < 1 {
 			return nil, fmt.Errorf("store_get: requires key argument")
@@ -94,9 +109,10 @@ func RegisterSession(rt *slop.Runtime, store *SessionStore) {
 			return nil, fmt.Errorf("store_set: key must be a string")
 		}
 
-		store.mu.Lock()
-		store.data[key.Value] = copyValue(args[1])
-		store.mu.Unlock()
+		value := copyValue(args[1])
+		if err := store.change(ctx, func(data map[string]slop.Value) { data[key.Value] = value }); err != nil {
+			return nil, fmt.Errorf("store_set: %w", err)
+		}
 
 		return slop.NewNullValue(), nil
 	})
@@ -117,7 +133,7 @@ func RegisterSession(rt *slop.Runtime, store *SessionStore) {
 		if len(args) > 2 {
 			absent = args[2]
 		}
-		value, err := store.update(key.Value, absent, func(current slop.Value) (slop.Value, error) {
+		value, err := store.update(ctx, key.Value, absent, func(current slop.Value) (slop.Value, error) {
 			return call(args[1], current)
 		})
 		if err != nil {
@@ -135,9 +151,9 @@ func RegisterSession(rt *slop.Runtime, store *SessionStore) {
 			return nil, fmt.Errorf("store_delete: key must be a string")
 		}
 
-		store.mu.Lock()
-		delete(store.data, key.Value)
-		store.mu.Unlock()
+		if err := store.change(ctx, func(data map[string]slop.Value) { delete(data, key.Value) }); err != nil {
+			return nil, fmt.Errorf("store_delete: %w", err)
+		}
 
 		return slop.NewNullValue(), nil
 	})
