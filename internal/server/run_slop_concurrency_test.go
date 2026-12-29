@@ -52,6 +52,49 @@ func TestHandleRunSlop_ConcurrentPipeline(t *testing.T) {
 	}
 }
 
+// TestHandleRunSlop_ConcurrentRandom runs scripts that seed and use the random_*
+// and gen_* builtins side by side. Each runtime has its own generator, so a
+// script must get what its seed gives when it runs alone. Run with -race.
+func TestHandleRunSlop_ConcurrentRandom(t *testing.T) {
+	s := mockServer([]registry.ToolInfo{})
+	run := func(seed int) (string, error) {
+		script := fmt.Sprintf(`random_seed(%d)
+out = []
+for i in range(50):
+    out = out + [[random_int(1, 1000000), random_float(0, 1), random_choice([1, 2, 3, 4]), random_shuffle([1, 2, 3, 4]), random_hex(8), gen_name(), gen_email(), gen_words(3), gen_color()]]
+out`, seed)
+		_, output, err := s.handleRunSlop(context.Background(), &mcp.CallToolRequest{}, RunSlopInput{Script: script})
+		return fmt.Sprint(output.Result), err
+	}
+
+	const workers = 24
+	want := make([]string, workers)
+	seen := make(map[string]bool, workers)
+	for i := range want {
+		var err error
+		if want[i], err = run(i); err != nil {
+			t.Fatalf("seed %d alone: %v", i, err)
+		}
+		seen[want[i]] = true
+	}
+	if len(seen) != workers {
+		t.Fatalf("%d seeds gave %d different results", workers, len(seen))
+	}
+
+	var wg sync.WaitGroup
+	for i := range want {
+		wg.Go(func() {
+			got, err := run(i)
+			if err != nil {
+				t.Errorf("seed %d: %v", i, err)
+			} else if got != want[i] {
+				t.Errorf("seed %d: got another result than when run alone", i)
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func rangeList(lo, hi int) string {
 	out := ""
 	for i := lo; i <= hi; i++ {
