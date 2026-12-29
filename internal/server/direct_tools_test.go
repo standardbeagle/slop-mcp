@@ -148,14 +148,14 @@ func TestDirectTools_FollowEachChange(t *testing.T) {
 }
 
 func TestDirectTools_CallGoesTheWayOfExecuteTool(t *testing.T) {
-	s := directServer(t)
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "helpdesk", Version: "1"}, nil)
 	upstream.AddTool(&mcp.Tool{Name: "ticket_get", InputSchema: ticketTool.InputSchema},
 		func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(req.Params.Arguments)}}}, nil
 		})
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
-	defer ts.Close()
+	t.Cleanup(ts.Close) // after the server below, which holds connections to it
+	s := directServer(t)
 	// Known from the cache only: the call connects.
 	s.registry.SetCached(config.MCPConfig{Name: "helpdesk", Type: "http", URL: ts.URL}, []registry.ToolInfo{ticketTool})
 	// Not known yet: it connects in the background after the start.
