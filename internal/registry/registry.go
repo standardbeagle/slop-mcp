@@ -272,6 +272,7 @@ type Registry struct {
 	tools             map[string][]ToolInfo     // mutable source of truth for tool lists (guarded by mu)
 	indexPtr          atomic.Pointer[ToolIndex] // immutable search snapshot, swapped on rebuild
 	overrides         OverrideProvider          // optional; injected via SetOverrideProvider
+	indexChanged      func()                    // optional; injected via OnIndexChange
 	logger            logging.Logger
 	mu                sync.RWMutex
 	rebuildMu         sync.Mutex
@@ -351,6 +352,14 @@ func NewWithCache(logger logging.Logger, cacheStore *cache.Store) *Registry {
 // atomically stores it. Safe to call from any goroutine while mu is NOT held by
 // the caller — it acquires RLock internally.
 func (r *Registry) rebuildIndex() {
+	if changed := r.swapIndex(); changed != nil {
+		changed()
+	}
+}
+
+// swapIndex does the work of rebuildIndex and returns whom to tell, which is done
+// without a lock.
+func (r *Registry) swapIndex() (changed func()) {
 	r.rebuildMu.Lock()
 	defer r.rebuildMu.Unlock()
 
@@ -362,10 +371,20 @@ func (r *Registry) rebuildIndex() {
 		snapshot[k] = cp
 	}
 	provider := r.overrides
+	changed = r.indexChanged
 	r.mu.RUnlock()
 
 	idx := buildIndex(snapshot, provider)
 	r.indexPtr.Store(idx)
+	return changed
+}
+
+// OnIndexChange registers a function to call after each rebuild of the index. It
+// can be called from several goroutines at once, and must not block.
+func (r *Registry) OnIndexChange(f func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.indexChanged = f
 }
 
 // SetOverrideProvider registers an OverrideProvider and triggers a rebuild.
