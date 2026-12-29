@@ -51,7 +51,7 @@ type StoppedRun struct {
 // StoppedFrame is a running function; Function is empty for the top level.
 type StoppedFrame struct {
 	Function  string            `json:"function,omitempty"`
-	Line      int               `json:"line,omitempty"` // SLOP 0.5.0 does not know that of every caller
+	Line      int               `json:"line,omitempty"`
 	Variables map[string]string `json:"variables,omitempty"`
 	Hidden    int               `json:"hidden,omitempty"` // variables left out
 }

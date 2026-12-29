@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-29
+
 ### Added
 
 - **`serve --direct-tools` for clients that load tool definitions on demand.** The tools of the MCPs are listed as this server's own, as `server__tool`, in place of `search_tools`, `get_metadata` and `execute_tool`, so the client's own search finds them. Configuration, sign-in, reconnection, changed descriptions and `run_slop` work as before. Off by default: a client that does not load on demand would get every definition at once.
@@ -23,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`pause` in a script of `run_slop` stops it until it is resumed.** The answer says where, with a `debug_token`, and still has the values emitted so far.
 - **A CLI tool stopped by the script's time limit is an error of the script.** `cli.*` gave the script an error value, with which it could go on.
-- **SLOP is upgraded to 0.5.0.** `sorted(list, key)` and `list.sort(key)` sort by the key function, which they ignored, and errors name the right column. Named arguments are evaluated in the order of their names.
+- **SLOP is upgraded to 0.5.1.** `sorted(list, key)` and `list.sort(key)` sort by the key function, which they ignored, and errors name the right column. Named arguments are evaluated in the order of their names.
 - **The descriptions of `search_tools`, `get_metadata`, `execute_tool` and `run_slop` say when to use them.**
 
 - **`search_tools` and the lists of `get_metadata` give one line and the arguments per tool.** They gave the whole description, which some servers use for a manual, and left the arguments out, so that every call needed another step. Each tool now has `args`, such as `(limit: int, text?: string)`, and the first line of its description, 200 characters at most. `get_metadata` with `mcp_name` and `tool_name`, or with `verbose`, gives the full description and schema as before. Command-line and custom tools keep their whole description, as `get_metadata` does not list them. `slop-mcp mcp metadata` prints full descriptions and the schemas, which it left out until now.

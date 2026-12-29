@@ -1,14 +1,14 @@
 # Chain multiple MCP calls
-# add -> echo -> add
+# get-sum -> echo -> get-sum
 
 # First: add two numbers
-first = everything.add(a: 10, b: 20)
+first = __mcp_call__("everything", "get-sum", {"a": 10, "b": 20})
 
 # Echo the intermediate result
 msg = "First result: " + str(first)
 intermediate = everything.echo(message: msg)
 
 # Then: add more
-final = everything.add(a: 30, b: 70)
+final = __mcp_call__("everything", "get-sum", {"a": 30, "b": 70})
 
 emit(first: first, intermediate: intermediate, final: final)
