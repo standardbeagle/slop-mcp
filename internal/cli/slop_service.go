@@ -57,6 +57,11 @@ func (s *SlopService) Call(method string, args []slop.Value, kwargs map[string]s
 
 	// Execute the CLI tool
 	result, err := s.registry.Execute(s.ctx, method, params)
+	if ctxErr := s.ctx.Err(); ctxErr != nil && (err != nil || result.Error != "" || result.ExitCode != 0) {
+		// The script was stopped, and the tool with it. An error value would let a
+		// script that is resumed later go on as if the tool had answered.
+		return nil, fmt.Errorf("CLI tool %s was stopped: %w", method, ctxErr)
+	}
 	if err != nil {
 		return slop.NewErrorValue(fmt.Sprintf("CLI tool %s failed: %v", method, err)), nil
 	}
