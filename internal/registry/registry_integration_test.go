@@ -151,16 +151,16 @@ func TestRegistry_SearchTools(t *testing.T) {
 	}
 	assert.True(t, found, "should find echo tool in everything MCP")
 
-	// Search for add tool
-	tools = reg.SearchTools("add", "")
+	// Search for get-sum tool
+	tools = reg.SearchTools("get-sum", "")
 	found = false
 	for _, tool := range tools {
-		if tool.Name == "add" {
+		if tool.Name == "get-sum" {
 			found = true
 			break
 		}
 	}
-	assert.True(t, found, "should find add tool")
+	assert.True(t, found, "should find get-sum tool")
 
 	// Search filtered by MCP name
 	tools = reg.SearchTools("", "everything")
@@ -210,8 +210,8 @@ func TestRegistry_ExecuteAddTool(t *testing.T) {
 	err := reg.Connect(ctx, getTestMCPs(t)["everything"])
 	require.NoError(t, err)
 
-	// Execute add tool
-	result, err := reg.ExecuteTool(ctx, "everything", "add", map[string]any{
+	// Execute get-sum tool
+	result, err := reg.ExecuteTool(ctx, "everything", "get-sum", map[string]any{
 		"a": 5,
 		"b": 3,
 	})
@@ -238,7 +238,7 @@ func TestRegistry_ExecuteToolChain(t *testing.T) {
 	require.NoError(t, err)
 
 	// Chain: add(2, 3) -> echo result
-	addResult, err := reg.ExecuteTool(ctx, "everything", "add", map[string]any{
+	addResult, err := reg.ExecuteTool(ctx, "everything", "get-sum", map[string]any{
 		"a": 2,
 		"b": 3,
 	})
@@ -269,7 +269,7 @@ func TestRegistry_ExecuteToolLoop(t *testing.T) {
 	// Loop: add numbers 1+2+3+4+5 = 15
 	sum := 0
 	for i := 1; i <= 5; i++ {
-		result, err := reg.ExecuteTool(ctx, "everything", "add", map[string]any{
+		result, err := reg.ExecuteTool(ctx, "everything", "get-sum", map[string]any{
 			"a": sum,
 			"b": i,
 		})

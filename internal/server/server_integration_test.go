@@ -139,10 +139,10 @@ func TestServer_ExecuteTool_Add(t *testing.T) {
 	s := setupServer(t, getTestMCPs(t))
 	ctx := context.Background()
 
-	// Execute add tool
+	// Execute get-sum tool
 	result, err := s.CallTool(ctx, "execute_tool", map[string]any{
 		"mcp_name":  "everything",
-		"tool_name": "add",
+		"tool_name": "get-sum",
 		"parameters": map[string]any{
 			"a": 10,
 			"b": 25,
@@ -190,7 +190,7 @@ func TestServer_RunSlop_AddNumbers(t *testing.T) {
 	// Execute SLOP script that adds numbers
 	result, err := s.CallTool(ctx, "run_slop", map[string]any{
 		"script": `
-sum = everything.add(a: 100, b: 200)
+sum = __mcp_call__("everything", "get-sum", {"a": 100, "b": 200})
 emit(sum)
 `,
 	})
@@ -214,7 +214,7 @@ func TestServer_RunSlop_ChainCalls(t *testing.T) {
 	result, err := s.CallTool(ctx, "run_slop", map[string]any{
 		"script": `
 # First add two numbers
-sum = everything.add(a: 5, b: 10)
+sum = __mcp_call__("everything", "get-sum", {"a": 5, "b": 10})
 
 # Then echo the result
 message = "The sum is: " + str(sum)
@@ -286,7 +286,7 @@ msg3 = everything.echo(message: "third")
 results = [msg1, msg2, msg3]
 
 # Also do an add to show we can mix tool types
-sum = everything.add(a: 10, b: 20)
+sum = __mcp_call__("everything", "get-sum", {"a": 10, "b": 20})
 
 emit(results: results, sum: sum, count: len(results))
 `,

@@ -138,7 +138,7 @@ func handleRequest(req Request) *Response {
 						},
 					},
 					{
-						Name:        "add",
+						Name:        "get-sum",
 						Description: "Adds two numbers",
 						InputSchema: map[string]any{
 							"type": "object",
@@ -212,7 +212,7 @@ func handleToolCall(id any, params CallToolParams) *Response {
 			},
 		}
 
-	case "add":
+	case "get-sum":
 		a := getNumber(params.Arguments["a"])
 		b := getNumber(params.Arguments["b"])
 		sum := a + b
