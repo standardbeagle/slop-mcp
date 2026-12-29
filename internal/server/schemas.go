@@ -46,6 +46,11 @@ var executeToolInputSchema = json.RawMessage(`{
 			"type": "object",
 			"description": "Parameters passed to tool verbatim",
 			"additionalProperties": true
+		},
+		"fields": {
+			"type": "array",
+			"items": {"type": "string"},
+			"description": "Return only these fields of a JSON answer, such as id or items.title (goes through lists)"
 		}
 	},
 	"required": ["mcp_name", "tool_name"],
