@@ -223,14 +223,6 @@ func validateExecuteToolParameters(raw json.RawMessage) error {
 }
 
 func (s *Server) wrapExecuteTool(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	// Bound the tool call so a hung MCP cannot block the agent indefinitely.
-	// context.WithTimeout keeps any shorter deadline the client already set.
-	if t := executeToolTimeout(); t > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, t)
-		defer cancel()
-	}
-
 	args, err := callToolArguments(req)
 	if err != nil {
 		return errorResult(err), nil
@@ -254,6 +246,20 @@ func (s *Server) wrapExecuteTool(ctx context.Context, req *mcp.CallToolRequest) 
 				wrong, wrong)), nil
 		}
 	}
+	return s.callTool(ctx, req, input)
+}
+
+// callTool runs one tool of an MCP, or a local one, and answers as the tool did.
+// What goes wrong on the way is an error result that says how to call it right.
+func (s *Server) callTool(ctx context.Context, req *mcp.CallToolRequest, input execToolArgs) (*mcp.CallToolResult, error) {
+	// Bound the tool call so a hung MCP cannot block the agent indefinitely.
+	// context.WithTimeout keeps any shorter deadline the client already set.
+	if t := executeToolTimeout(); t > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, t)
+		defer cancel()
+	}
+
 	if err := validateExecuteToolParameters(input.Parameters); err != nil {
 		return errorResult(fmt.Errorf("invalid parameters: %w", err)), nil
 	}
