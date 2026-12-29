@@ -320,10 +320,20 @@ append([1, 2], 3)      # [1, 2, 3]
 slice([1, 2, 3, 4], 1, 3)  # [2, 3]
 reverse([1, 2, 3])     # [3, 2, 1]
 sorted([3, 1, 2])      # [1, 2, 3]
+sorted([3, 1, 2], reverse: true)  # [3, 2, 1]
+sorted(["pear", "fig"], (s) -> len(s))  # ["fig", "pear"]
 unique([1, 2, 1, 3])   # [1, 2, 3]
 flatten([[1, 2], [3]]) # [1, 2, 3]
 range(0, 5)            # [0, 1, 2, 3, 4]
 zip([1, 2], ["a", "b"]) # [[1, "a"], [2, "b"]]
+```
+
+To sort by a key, give `sorted` a function that returns the value to sort by. It takes one item; a function that compares two is refused. `list.sort` takes the same arguments and sorts the list itself:
+
+```python
+users = [{"name": "Bo", "age": 41}, {"name": "Al", "age": 29}]
+sorted(users, (u) -> u.age)  # Al, Bo; users is unchanged
+users.sort((u) -> u.age, reverse: true)  # users is now Bo, Al
 ```
 
 ### Functional Programming

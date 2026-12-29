@@ -88,7 +88,7 @@ var SlopReference = []SlopFunction{
 	{Name: "copy", Category: "list", Signature: "copy(list)", Description: "Creates shallow copy", Example: `copy([1, 2]) # [1, 2]`, Returns: "list"},
 	{Name: "reverse", Category: "list", Signature: "reverse(list)", Description: "Reverses list in place", Example: `reverse([1, 2, 3]) # [3, 2, 1]`, Returns: "list"},
 	{Name: "reversed", Category: "list", Signature: "reversed(list)", Description: "Returns reversed copy", Example: `reversed([1, 2, 3]) # [3, 2, 1]`, Returns: "list"},
-	{Name: "sorted", Category: "list", Signature: "sorted(list)", Description: "Returns sorted copy", Example: `sorted([3, 1, 2]) # [1, 2, 3]`, Returns: "list"},
+	{Name: "sorted", Category: "list", Signature: "sorted(list, key, reverse: false)", Description: "Returns sorted copy, by the result of the optional key function", Example: `sorted(["pear", "fig"], (s) -> len(s)) # ["fig", "pear"]`, Returns: "list", Notes: "key takes one item, not two to compare. list.sort(key, reverse: false) sorts the list itself."},
 	{Name: "first", Category: "list", Signature: "first(list)", Description: "Returns first element", Example: `first([1, 2, 3]) # 1`, Returns: "any"},
 	{Name: "last", Category: "list", Signature: "last(list)", Description: "Returns last element", Example: `last([1, 2, 3]) # 3`, Returns: "any"},
 	{Name: "nth", Category: "list", Signature: "nth(list, n)", Description: "Returns nth element (0-indexed)", Example: `nth([1, 2, 3], 1) # 2`, Returns: "any"},
