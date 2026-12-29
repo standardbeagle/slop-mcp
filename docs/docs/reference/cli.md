@@ -41,6 +41,8 @@ search finds a tool with its schema, so the second search in slop-mcp falls away
 - `search_tools`, `get_metadata` and `execute_tool` are not listed. The other
   tools are, `run_slop` among them.
 - The list follows the MCPs: clients are told when tools come, change or go.
+- An MCP whose tools are not known, because it never connected or a reconnect
+  failed, has nothing listed. `manage_mcps` shows its state and reconnects it.
 
 It is off by default, and you set it for each client. slop-mcp cannot tell whether
 a client loads on demand, and one that does not gets every definition at once.
