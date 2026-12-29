@@ -42,6 +42,7 @@ type Server struct {
 	sessionStore  *builtins.SessionStore
 	memoryStore   *builtins.MemoryStore
 	overrideStore *overrides.Store
+	debugStore    *debugStore // nil if switched off
 }
 
 // openOverrideStore builds and opens the overrides store using standard config paths,
@@ -83,6 +84,7 @@ func New(ctx context.Context, mcps []config.MCPConfig) (*Server, error) {
 		sessionStore:  builtins.NewSessionStore(),
 		memoryStore:   builtins.NewMemoryStore(),
 		overrideStore: store,
+		debugStore:    newDebugStore(),
 	}
 
 	// Create MCP server
@@ -128,6 +130,7 @@ func NewFromConfig(cfg *config.Config) (*Server, error) {
 		sessionStore:  builtins.NewSessionStore(),
 		memoryStore:   builtins.NewMemoryStore(),
 		overrideStore: store,
+		debugStore:    newDebugStore(),
 	}
 
 	// Create MCP server
@@ -411,10 +414,13 @@ func (s *Server) CallTool(ctx context.Context, toolName string, args map[string]
 		return result, err
 
 	case "run_slop":
-		input := RunSlopInput{
-			Script:   getStringArg(args, "script"),
-			FilePath: getStringArg(args, "file_path"),
-			Recipe:   getStringArg(args, "recipe"),
+		data, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		var input RunSlopInput
+		if err := json.Unmarshal(data, &input); err != nil {
+			return nil, fmt.Errorf("invalid parameters: %w", err)
 		}
 		_, result, err := s.handleRunSlop(ctx, nil, input)
 		return result, err

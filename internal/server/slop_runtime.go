@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -125,20 +126,26 @@ func beginSlopExec(ctx context.Context, script string, timeout time.Duration) (e
 	return execCtx, cancel, release, nil
 }
 
-type slopExecutionResult struct {
-	value slop.Value
-	err   error
+// executeSlopWithContext runs a script under a timeout, see awaitSlop.
+func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string, onExecDone func()) (slop.Value, error) {
+	return awaitSlop(ctx, 0, onExecDone, func() (slop.Value, error) { return rt.Execute(script) })
 }
 
-// executeSlopWithContext runs a script under a timeout. The caller MUST hold the
-// script's lock (beginSlopExec) across construction and this call; onExecDone is invoked
-// exactly once when rt.Execute truly returns (which may be after this function
+// awaitSlop waits for run, which executes a script, until ctx ends. The caller MUST
+// hold the script's lock (beginSlopExec) across construction and this call;
+// onExecDone is invoked when run truly returns (which may be after this function
 // has already returned on timeout) and is where the caller releases that lock.
-// It is released when execution actually ends, not when the timeout fires.
-func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string, onExecDone func()) (slop.Value, error) {
+//
+// A script whose time is up gets grace to stop by itself, so that the caller gets
+// its result. One that was canceled does not: nobody waits for it.
+func awaitSlop[T any](ctx context.Context, grace time.Duration, onExecDone func(), run func() (T, error)) (T, error) {
+	type outcome struct {
+		value T
+		err   error
+	}
 	// The buffered channel guarantees the worker can always send and exit even
 	// after we return on timeout, so no goroutine leaks.
-	done := make(chan slopExecutionResult, 1)
+	done := make(chan outcome, 1)
 	go func() {
 		// Outer defer always releases the script lock, even on panic, so a
 		// single bad script cannot hold up the others forever.
@@ -151,25 +158,34 @@ func executeSlopWithContext(ctx context.Context, rt *slop.Runtime, script string
 		// of crashing the server process.
 		defer func() {
 			if r := recover(); r != nil {
-				done <- slopExecutionResult{err: fmt.Errorf("slop execution panicked: %v", r)}
+				done <- outcome{err: fmt.Errorf("slop execution panicked: %v", r)}
 			}
 		}()
-		value, err := rt.Execute(script)
-		done <- slopExecutionResult{value: value, err: err}
+		value, err := run()
+		done <- outcome{value: value, err: err}
 	}()
 
 	select {
 	case result := <-done:
 		return result.value, result.err
 	case <-ctx.Done():
-		// rt.Execute is not context-aware. MCP and CLI calls and sleep end with
-		// ctx, slop checks the runtime's MaxDuration at each round of a loop, each
-		// call of a function and each service call, and it limits the call depth,
-		// so a script stops shortly after and then runs onExecDone. Do not Close
-		// here: the caller owns the runtime's lifecycle via its deferred Close,
-		// and Close only tears down the (empty) MCP manager.
-		return nil, fmt.Errorf("SLOP execution canceled or timed out: %w", ctx.Err())
 	}
+	if grace > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		select {
+		case result := <-done:
+			return result.value, result.err
+		case <-time.After(grace):
+		}
+	}
+	// rt.Execute is not context-aware. MCP and CLI calls and sleep end with
+	// ctx, slop checks the runtime's MaxDuration at each round of a loop, each
+	// call of a function and each service call, and it limits the call depth,
+	// so a script stops shortly after and then runs onExecDone. A resumable run
+	// looks at ctx before each step. Do not Close here: the caller owns the
+	// runtime's lifecycle via its deferred Close, and Close only tears down the
+	// (empty) MCP manager.
+	var none T
+	return none, fmt.Errorf("SLOP execution canceled or timed out: %w", ctx.Err())
 }
 
 // registrySlopService adapts a registered MCP to the SLOP Service interface,
