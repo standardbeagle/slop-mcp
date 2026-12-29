@@ -27,6 +27,28 @@ slop-mcp serve [options]
 
 Options:
   --port, -p       Port for HTTP transport (default: stdio)
+  --direct-tools   List the tools of the MCPs as this server's own
+```
+
+#### --direct-tools
+
+For clients that load tool definitions on demand, such as Claude Code. Their own
+search finds a tool with its schema, so the second search in slop-mcp falls away.
+
+- Each tool of an MCP is listed as `server__tool`, with its schema and your
+  [customizations](../concepts/customization.md). Local CLI tools are listed as
+  `cli__cli_name`, custom tools as `_custom__name`.
+- `search_tools`, `get_metadata` and `execute_tool` are not listed. The other
+  tools are, `run_slop` among them.
+- The list follows the MCPs: clients are told when tools come, change or go.
+- An MCP whose tools are not known, because it never connected or a reconnect
+  failed, has nothing listed. `manage_mcps` shows its state and reconnects it.
+
+It is off by default, and you set it for each client. slop-mcp cannot tell whether
+a client loads on demand, and one that does not gets every definition at once.
+
+```bash
+claude mcp add slop-mcp -- slop-mcp serve --direct-tools
 ```
 
 ### mcp
