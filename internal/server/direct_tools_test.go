@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/standardbeagle/slop-mcp/internal/cache"
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/standardbeagle/slop-mcp/internal/registry"
 	"github.com/stretchr/testify/assert"
@@ -86,6 +87,24 @@ func TestDirectTools_AreOffByDefault(t *testing.T) {
 	assert.Len(t, tools, 10)
 	assert.Contains(t, tools, "search_tools")
 	assert.NotContains(t, tools, "helpdesk__ticket_get")
+}
+
+// A client may call a tool with the hint without asking its user, so a tool that
+// can change anything with some arguments must not have it.
+func TestOwnTools_OnlyThoseThatChangeNothingAreReadOnly(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s, err := NewFromConfig(config.NewConfig())
+	require.NoError(t, err)
+	defer s.Close()
+
+	var readOnly []string
+	for name, tool := range listedTools(t, openSession(t, s, make(chan struct{}, 100))) {
+		if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+			readOnly = append(readOnly, name)
+		}
+	}
+	// Not get_metadata: with file_path it writes a file.
+	assert.ElementsMatch(t, []string{"search_tools", "slop_reference", "slop_help", "agnt_watch"}, readOnly)
 }
 
 func TestDirectTools_ListedWithSchemaInPlaceOfTheSearch(t *testing.T) {
@@ -172,6 +191,49 @@ func TestDirectTools_CallGoesTheWayOfExecuteTool(t *testing.T) {
 	text, isError = callDirect(t, session, "helpdesk__ticket_get", `{"ticketId":1}`)
 	assert.True(t, isError)
 	assert.Contains(t, text, "did you mean 'id'")
+}
+
+func TestDirectTools_PassOnTheAnnotations(t *testing.T) {
+	no := false
+	want := map[string]*mcp.ToolAnnotations{
+		"helpdesk__ticket_get":  {Title: "Read a ticket", ReadOnlyHint: true, OpenWorldHint: &no},
+		"helpdesk__ticket_edit": {IdempotentHint: true, DestructiveHint: &no},
+		"helpdesk__ping":        nil,
+	}
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "helpdesk", Version: "1"}, nil)
+	for name, annotations := range want {
+		upstream.AddTool(&mcp.Tool{Name: strings.TrimPrefix(name, "helpdesk__"), InputSchema: ticketTool.InputSchema, Annotations: annotations},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+	}
+	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
+	t.Cleanup(ts.Close)
+	check := func(tools map[string]*mcp.Tool) {
+		t.Helper()
+		for name, annotations := range want {
+			require.Contains(t, tools, name)
+			assert.Equal(t, annotations, tools[name].Annotations, name)
+		}
+	}
+
+	first := directServer(t)
+	first.config.MCPs = map[string]config.MCPConfig{"helpdesk": {Name: "helpdesk", Type: "http", URL: ts.URL}}
+	require.NoError(t, first.Start(t.Context()))
+	session := openSession(t, first, make(chan struct{}, 100))
+	require.Eventually(t, func() bool {
+		entry, err := cache.NewStore().GetEntry("helpdesk")
+		return err == nil && entry != nil && listedTools(t, session)["helpdesk__ping"] != nil
+	}, 5*time.Second, 10*time.Millisecond)
+	check(listedTools(t, session))
+
+	// The next start knows the tools from the cache, without a connection.
+	second, err := NewWithDirectTools(first.config)
+	require.NoError(t, err)
+	t.Cleanup(func() { second.Close() })
+	require.NoError(t, second.Start(t.Context()))
+	require.Equal(t, registry.StateCached, second.registry.GetState("helpdesk"))
+	check(listedTools(t, openSession(t, second, make(chan struct{}, 100))))
 }
 
 func TestDirectTools_LocalToolsToo(t *testing.T) {
