@@ -346,12 +346,23 @@ type RunSlopInput struct {
 	Script   string `json:"script,omitempty" jsonschema:"Inline SLOP script to execute"`
 	FilePath string `json:"file_path,omitempty" jsonschema:"Path to a .slop file to execute"`
 	Recipe   string `json:"recipe,omitempty" jsonschema:"Load embedded recipe: 'list' for available, or recipe name"`
+
+	// For a script that stops and goes on, see debug_session.go.
+	Action      string                     `json:"action,omitempty"`
+	Breakpoints []slop.Breakpoint          `json:"breakpoints,omitempty"`
+	DebugToken  string                     `json:"debug_token,omitempty"`
+	Variables   []string                   `json:"variables,omitempty"`
+	Mode        slop.ResumeMode            `json:"mode,omitempty"`
+	Result      json.RawMessage            `json:"result,omitempty"`
+	Call        *SlopCall                  `json:"call,omitempty"`
+	Set         map[string]json.RawMessage `json:"set,omitempty"`
 }
 
 // RunSlopOutput is the output for the run_slop tool.
 type RunSlopOutput struct {
-	Result  any   `json:"result,omitempty"`
-	Emitted []any `json:"emitted,omitempty"`
+	Result  any         `json:"result,omitempty"`
+	Emitted []any       `json:"emitted,omitempty"`
+	Stopped *StoppedRun `json:"stopped,omitempty"`
 }
 
 func (s *Server) handleRunSlop(
@@ -359,6 +370,17 @@ func (s *Server) handleRunSlop(
 	req *mcp.CallToolRequest,
 	input RunSlopInput,
 ) (*mcp.CallToolResult, RunSlopOutput, error) {
+	if input.Action != "" && input.Action != "run" {
+		output, err := s.handleDebugAction(ctx, input)
+		return nil, output, err
+	}
+	if input.DebugToken != "" {
+		return nil, RunSlopOutput{}, fmt.Errorf("a debug_token needs action inspect, resume or abort")
+	}
+	if input.Mode != "" || input.Result != nil || input.Call != nil || input.Set != nil || input.Variables != nil {
+		return nil, RunSlopOutput{}, fmt.Errorf("mode, result, call, set and variables are for a script that stopped; they need an action and its debug_token")
+	}
+
 	// recipe and file_path are mutually exclusive: the file read below would
 	// silently replace the loaded recipe content.
 	if input.Recipe != "" && input.FilePath != "" {
@@ -400,49 +422,8 @@ func (s *Server) handleRunSlop(
 		script = string(data)
 	}
 
-	// Some scripts must run alone (see builtins.LockScript). The lock is released
-	// exactly once by executeSlopWithContext's worker when execution truly ends
-	// (which, on timeout, may be after this handler has already returned).
-	execCtx, cancel, relOnce, err := beginSlopExec(ctx, script, s.scriptTimeout())
-	if err != nil {
-		return nil, RunSlopOutput{}, err
-	}
-	defer cancel()
-	// Until the runtime is handed to executeSlopWithContext (whose worker owns
-	// the release), a panic in construction or arg binding must still release
-	// the script lock, or it would hold up other scripts forever.
-	handedOff := false
-	defer func() {
-		if !handedOff {
-			relOnce()
-		}
-	}()
-
-	// Create SLOP runtime with lazy, registry-backed MCP services: no MCP is
-	// connected unless the script actually calls one of its tools.
-	rt := s.newSlopRuntime(execCtx)
-	defer rt.Close()
-
-	// Execute script
-	handedOff = true
-	result, err := executeSlopWithContext(execCtx, rt, script, relOnce)
-	if err != nil {
-		return nil, RunSlopOutput{}, parseSlopError(script, err)
-	}
-
-	// Collect emitted values. Convert SLOP values to native Go via ValueToGo
-	// first so the wire format matches the custom-tool path (custom_exec.go);
-	// valueToAny alone would json.Marshal internal evaluator structs and leak
-	// fields like {"Value":3} / {"Elements":[...]} to agents.
-	emitted := make([]any, 0)
-	for _, v := range rt.Emitted() {
-		emitted = append(emitted, valueToAny(slop.ValueToGo(v)))
-	}
-
-	return nil, RunSlopOutput{
-		Result:  valueToAny(slop.ValueToGo(result)),
-		Emitted: emitted,
-	}, nil
+	output, err := s.runScript(ctx, script, input.Breakpoints)
+	return nil, output, err
 }
 
 // recipesToAny converts recipe list to a serializable format.
@@ -508,6 +489,7 @@ type slopError struct {
 	Type    string            `json:"type"` // "parse" or "runtime"
 	Message string            `json:"message"`
 	Errors  []slopErrorDetail `json:"errors"`
+	slopDebugInfo
 }
 
 type slopErrorDetail struct {

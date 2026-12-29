@@ -67,6 +67,52 @@ var runSlopInputSchema = json.RawMessage(`{
 		"recipe": {
 			"type": "string",
 			"description": "Embedded recipe: 'list' to enumerate, or recipe name to load; the monitor_* recipes run with 'slop-mcp monitor --recipe'"
+		},
+		"breakpoints": {
+			"type": "array",
+			"description": "Stop before these lines, if the condition (SLOP) is true",
+			"items": {
+				"type": "object",
+				"properties": {"line": {"type": "integer", "minimum": 1}, "condition": {"type": "string"}},
+				"required": ["line"],
+				"additionalProperties": false
+			}
+		},
+		"action": {
+			"type": "string",
+			"enum": ["run", "inspect", "resume", "abort"],
+			"description": "Default run. The others take the debug_token of a script that stopped"
+		},
+		"debug_token": {
+			"type": "string"
+		},
+		"variables": {
+			"type": "array",
+			"items": {"type": "string"},
+			"description": "inspect: give these in full instead of an overview"
+		},
+		"mode": {
+			"type": "string",
+			"enum": ["continue", "retry_call", "accept_result"],
+			"description": "resume: go on (default), make the failed call again, or use 'result' for what failed"
+		},
+		"result": {
+			"description": "accept_result: any JSON value"
+		},
+		"call": {
+			"type": "object",
+			"description": "retry_call: what to change in the call",
+			"properties": {
+				"service": {"type": "string"},
+				"method": {"type": "string"},
+				"args": {"type": "array"},
+				"kwargs": {"type": "object"}
+			},
+			"additionalProperties": false
+		},
+		"set": {
+			"type": "object",
+			"description": "resume: new values of variables"
 		}
 	},
 	"additionalProperties": false

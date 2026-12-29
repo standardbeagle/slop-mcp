@@ -466,3 +466,15 @@ func TestSlopService_SuccessfulCommandReturnsStdout(t *testing.T) {
 		t.Errorf("expected 'fine', got %q", sv.Value)
 	}
 }
+
+// A script goes on with an error value, so one that is stopped must not get one.
+func TestSlopService_StoppedScriptGetsAnError(t *testing.T) {
+	registry := NewRegistry()
+	registry.Register(&ToolConfig{Name: "slow", Command: "sleep", Args: []ArgConfig{{Name: "seconds", Required: true, Type: "string"}}, AllowFail: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	value, err := NewSlopService(ctx, registry).Call("slow", nil, map[string]slop.Value{"seconds": slop.NewStringValue("30")})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want the error of the context, got %v, %v", value, err)
+	}
+}

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A script that fails can be resumed where it stopped.** Also inside loops and functions, and without repeating the calls that worked. The error of `run_slop` now has the line and a `debug_token`; `action: "inspect"` shows the variables, `"resume"` goes on, with changed variables, a changed call or a result in place of the failed one, and `"abort"` ends it. `breakpoints` stop a script before a line. Stopped scripts are kept for 24 hours in files that hold their variables and what their calls were given and returned; `SLOP_MCP_DEBUG_SESSIONS=off` switches that off.
 - **A server card.** The docs site serves `server-card.json`, which describes slop-mcp in the format of [MCP Server Cards](https://modelcontextprotocol.io/seps/2127-mcp-server-cards), and its pages point to the site's catalogue for [Agentic Resource Discovery](https://agenticresourcediscovery.org/spec/), so that indexes can list slop-mcp.
 - **Scripts can call a language model.** Add an `llm` block with a `provider` to the config, and `llm.call(prompt: "...")` in a script returns the model's text, or with `schema` a checked value of that shape. Any address that answers OpenAI's chat completions requests works, a local one too. The model can use the MCP tools that the call names in `tools`, and no others. An `agent` in the config is a named set of defaults, and `llm.last()` tells what a call used. While a model is configured, a script of `run_slop` may take 5 minutes instead of 30 seconds.
 - **Releases carry `memory-cli` and checksums.** `memory-cli` is built for the same six platforms as `slop-mcp`, and `SHA256SUMS` lists the checksum of every file. Until now `memory-cli` had to be built from a checkout. Check a download with `sha256sum --ignore-missing -c SHA256SUMS`.
@@ -18,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`pause` in a script of `run_slop` stops it until it is resumed.** The answer says where, with a `debug_token`, and still has the values emitted so far.
+- **A CLI tool stopped by the script's time limit is an error of the script.** `cli.*` gave the script an error value, with which it could go on.
+- **SLOP is upgraded to 0.5.0.** `sorted(list, key)` and `list.sort(key)` sort by the key function, which they ignored, and errors name the right column. Named arguments are evaluated in the order of their names.
 - **The descriptions of `search_tools`, `get_metadata`, `execute_tool` and `run_slop` say when to use them.**
 
 - **`search_tools` and the lists of `get_metadata` give one line and the arguments per tool.** They gave the whole description, which some servers use for a manual, and left the arguments out, so that every call needed another step. Each tool now has `args`, such as `(limit: int, text?: string)`, and the first line of its description, 200 characters at most. `get_metadata` with `mcp_name` and `tool_name`, or with `verbose`, gives the full description and schema as before. Command-line and custom tools keep their whole description, as `get_metadata` does not list them. `slop-mcp mcp metadata` prints full descriptions and the schemas, which it left out until now.

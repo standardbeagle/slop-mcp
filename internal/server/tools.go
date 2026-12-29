@@ -72,6 +72,8 @@ Persistent memory survives restarts (disk-backed):
   entries = mem_list("bank")
   matches = mem_search("query")
 
+A script that stops at an error, a breakpoint or pause gives a debug_token. action "inspect" shows its variables, "resume" goes on from there, with "set" to change variables, so finished calls are not made again.
+
 Use recipe parameter: recipe: "list" to see available templates, recipe: "<name>" to load one.
 Use slop_reference to browse built-in functions (map, filter, reduce, json_parse, regex_match, etc.).`,
 			InputSchema: runSlopInputSchema,
