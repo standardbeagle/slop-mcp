@@ -49,7 +49,11 @@ func cmdServe(args []string) {
 	}()
 
 	// Create server
-	srv, err := server.NewFromConfig(cfg)
+	newServer := server.NewFromConfig
+	if opts.directTools {
+		newServer = server.NewWithDirectTools
+	}
+	srv, err := newServer(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error creating server: %v\n", err)
 		os.Exit(1)
@@ -85,8 +89,9 @@ func cmdServe(args []string) {
 }
 
 type serveOptions struct {
-	port     int
-	showHelp bool
+	port        int
+	directTools bool
+	showHelp    bool
 }
 
 func parseServeArgs(args []string) (serveOptions, error) {
@@ -109,6 +114,8 @@ func parseServeArgs(args []string) (serveOptions, error) {
 				return opts, err
 			}
 			opts.port = port
+		case args[i] == "--direct-tools":
+			opts.directTools = true
 		case args[i] == "--help" || args[i] == "-h":
 			opts.showHelp = true
 		default:
@@ -135,11 +142,16 @@ Usage:
 Options:
   --port, -p PORT    Run with SSE/HTTP transport on PORT
                      (default: stdio transport)
+  --direct-tools     List the tools of the MCPs as server__tool, in place of
+                     search_tools, get_metadata and execute_tool. Only for a
+                     client that loads tool definitions on demand: any other
+                     gets every definition at once
   --help, -h         Show this help
 
 Examples:
   slop-mcp serve                    # Run with stdio transport
   slop-mcp serve --port 8080        # Run with HTTP/SSE on port 8080
+  slop-mcp serve --direct-tools     # For Claude Code, Codex or Antigravity
 
 Configuration:
   The server loads MCP configurations from (later overrides earlier):

@@ -2,6 +2,18 @@ package main
 
 import "testing"
 
+func TestParseServeArgs_DirectTools(t *testing.T) {
+	for want, args := range map[bool][]string{false: {"--port", "8080"}, true: {"--direct-tools", "--port", "8080"}} {
+		got, err := parseServeArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.directTools != want || got.port != 8080 {
+			t.Errorf("%v: got %#v", args, got)
+		}
+	}
+}
+
 func TestParseServeArgs(t *testing.T) {
 	tests := []struct {
 		name     string
