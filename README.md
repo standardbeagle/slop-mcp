@@ -123,6 +123,28 @@ The `run_slop` tool allows executing structured scripts that can:
 
 This keeps large intermediate data within the execution environment, addressing the token duplication problem.
 
+### Stop and Resume a Script
+
+A script that fails can go on from where it stopped, also inside a loop or a function. The calls that worked are not made again. The error of `run_slop` has a `debug_token`, the line, and the `resume_modes` that can work:
+
+```json
+{"action": "inspect", "debug_token": "..."}
+{"action": "resume", "debug_token": "...", "set": {"limit": 10}}
+{"action": "resume", "debug_token": "...", "mode": "retry_call", "call": {"kwargs": {"id": 42}}}
+{"action": "resume", "debug_token": "...", "mode": "accept_result", "result": {"id": 42}}
+{"action": "abort", "debug_token": "..."}
+```
+
+- `inspect` shows the running functions, the start of each variable and the failed call. `"variables": ["name"]` gives those in full, up to 16 kB each.
+- A failed call may have had effects, so it is made again only with `retry_call`. `call` changes parts of it. `accept_result` goes on with a result you give.
+- `"breakpoints": [{"line": 12, "condition": "total > 100"}]` stops a run before a line, and so does `pause` in a script. Give them with `resume` to replace the old ones, `[]` for none.
+- Each stop has a new token. An old one gets an error that names the current one.
+- A script whose time is up can be resumed, too, and has its whole time again. The limit on loop rounds counts all runs of a script together.
+- The script itself cannot be changed. One with `===SOURCE` sections runs as before, without a token.
+- While a script is stopped, others may change what `store_*` and `mem_*` keep.
+
+Stopped scripts are kept for 24 hours, 100 at most, in `debug/sessions` in the user's config directory. **The files hold the values of the script's variables**, readable only by you. Set `SLOP_MCP_DEBUG_SESSIONS=off` in the environment of slop-mcp to keep none.
+
 ### Language Models in Scripts
 
 A script can hand a step to a language model with `llm.call`, so that your agent does not read the raw data:
