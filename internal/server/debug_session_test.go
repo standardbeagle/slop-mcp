@@ -492,25 +492,39 @@ func TestDebugStore_BoundsAndPermissions(t *testing.T) {
 // store_update and mem_update save what a function of the script returns. While the
 // script is stopped in there nothing is saved or locked, and then it is saved once.
 func TestDebugSession_StopsInsideAnUpdate(t *testing.T) {
-	for name, c := range map[string]struct{ update, load, other string }{
-		"store": {`store_update("k", next, 1)`, `store_get("k")`, `store_set("other", 1)`},
-		"mem":   {`mem_update("b", "k", next, 1)`, `mem_load("b", "k")`, `mem_save("b", "other", 1)`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := debugServer(t.TempDir())
-			s.memoryStore = builtins.NewMemoryStoreWithDir(t.TempDir())
-			got, _ := callRunSlop(t, s, argsJSON(t, map[string]any{
-				"script": "def next(n):\n    pause\n    return n + 1\n" + c.update + "\n" + c.load}))
-			token := stoppedToken(t, got)
+	stores := map[string]struct{ update, save, load, other string }{
+		"store": {`store_update("k", next)`, `store_set("k", %s)`, `store_get("k")`, `store_set("other", 1)`},
+		"mem":   {`mem_update("b", "k", next)`, `mem_save("b", "k", %s)`, `mem_load("b", "k")`, `mem_save("b", "other", 1)`},
+	}
+	values := map[string]struct{ before, next, after string }{
+		"number": {`1`, `v + 1`, `2`},
+		"list":   {`[1, {"n": 2}]`, `v + [3]`, `[1, {"n": 2}, 3]`},
+		"map":    {`{"a": [1]}`, `merge(v, {"b": 2})`, `{"a": [1], "b": 2}`},
+	}
+	for store, c := range stores {
+		for kind, v := range values {
+			t.Run(store+"/"+kind, func(t *testing.T) {
+				s := debugServer(t.TempDir())
+				s.memoryStore = builtins.NewMemoryStoreWithDir(t.TempDir())
+				result := func(args map[string]any) string {
+					t.Helper()
+					got, isError := callRunSlop(t, s, argsJSON(t, args))
+					require.False(t, isError, "%v", got)
+					data, err := json.Marshal(got["result"])
+					require.NoError(t, err)
+					return string(data)
+				}
+				result(map[string]any{"script": fmt.Sprintf(c.save, v.before)})
 
-			got, isError := callRunSlop(t, s, argsJSON(t, map[string]any{"script": c.other + "\n" + c.load}))
-			require.False(t, isError, "%v", got)
-			assert.Nil(t, got["result"], "nothing is saved yet")
+				got, _ := callRunSlop(t, s, argsJSON(t, map[string]any{
+					"script": "def next(v):\n    pause\n    return " + v.next + "\n" + c.update + "\n" + c.load}))
+				token := stoppedToken(t, got)
+				assert.JSONEq(t, v.before, result(map[string]any{"script": c.other + "\n" + c.load}), "nothing is saved yet")
 
-			got, isError = callRunSlop(t, s, argsJSON(t, map[string]any{"action": "resume", "debug_token": token}))
-			require.False(t, isError, "%v", got)
-			assert.EqualValues(t, 2, got["result"])
-		})
+				assert.JSONEq(t, v.after, result(map[string]any{"action": "resume", "debug_token": token}))
+				assert.JSONEq(t, v.after, result(map[string]any{"script": c.load}), "the new value is saved")
+			})
+		}
 	}
 }
 

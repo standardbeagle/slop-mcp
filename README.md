@@ -142,7 +142,6 @@ A script that fails can go on from where it stopped, also inside a loop or a fun
 - A script whose time is up can be resumed, too, and has its whole time again. The limit on loop rounds counts all runs of a script together.
 - The script itself cannot be changed. One with `===SOURCE` sections runs as before, without a token.
 - While a script is stopped, others may change what `store_*` and `mem_*` keep.
-- A script that stopped inside the function given to `store_update` or `mem_update` can be resumed only if the stored value is a number, text or the like, not a list or map.
 - `llm.last()` knows only the calls since the resume.
 
 Stopped scripts are kept for 24 hours, 100 at most, in `debug/sessions` in the user's config directory. Older ones are deleted when slop-mcp starts or the next script stops. **The files hold the script's variables and what its calls were given and returned**, readable only by you. Set `SLOP_MCP_DEBUG_SESSIONS=off` in the environment of slop-mcp to keep none.
