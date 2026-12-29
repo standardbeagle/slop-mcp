@@ -371,22 +371,10 @@ func (r *Registry) rebuildIndex() {
 // SetOverrideProvider registers an OverrideProvider and triggers a rebuild.
 // Pass nil to clear the provider.
 func (r *Registry) SetOverrideProvider(p OverrideProvider) {
-	r.rebuildMu.Lock()
-	defer r.rebuildMu.Unlock()
-
 	r.mu.Lock()
 	r.overrides = p
-	// Take snapshot while holding write lock so we can release before CPU work.
-	snapshot := make(map[string][]ToolInfo, len(r.tools))
-	for k, v := range r.tools {
-		cp := make([]ToolInfo, len(v))
-		copy(cp, v)
-		snapshot[k] = cp
-	}
 	r.mu.Unlock()
-
-	idx := buildIndex(snapshot, p)
-	r.indexPtr.Store(idx)
+	r.rebuildIndex()
 }
 
 // loadIndex returns the current immutable search index.
