@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/standardbeagle/slop-mcp/internal/logging"
 	"github.com/standardbeagle/slop-mcp/internal/registry"
@@ -27,6 +28,7 @@ func listingServer(t *testing.T) *Server {
 			},
 			"required": []any{"path"},
 		},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}})
 	s.registry.MarkCachedForTesting("studio")
 	return s
@@ -45,6 +47,9 @@ func TestSearchTools_HitShowsItsArguments(t *testing.T) {
 	if hit.Description != "Render a page to an image." || hit.InputSchema != nil {
 		t.Errorf("want one line and no schema, got %q, schema %v", hit.Description, hit.InputSchema)
 	}
+	if hit.Annotations != nil {
+		t.Errorf("a hit wants no annotations, got %+v", hit.Annotations)
+	}
 	if out.Hint != "" {
 		t.Errorf("a search with a hit needs no hint, got %q", out.Hint)
 	}
@@ -62,12 +67,12 @@ func TestGetMetadata_ListIsShortAndOneToolIsWhole(t *testing.T) {
 	}
 
 	listed := tool(GetMetadataInput{MCPName: "studio"})
-	if listed.Description != "Render a page to an image." || !strings.HasPrefix(listed.Args, "(path: string") || listed.InputSchema != nil {
+	if listed.Description != "Render a page to an image." || !strings.HasPrefix(listed.Args, "(path: string") || listed.InputSchema != nil || listed.Annotations != nil {
 		t.Errorf("a list wants one line and the arguments, got %+v", listed)
 	}
 	for _, input := range []GetMetadataInput{{MCPName: "studio", ToolName: "capture"}, {MCPName: "studio", Verbose: true}} {
-		if whole := tool(input); whole.Description != manual || whole.InputSchema == nil {
-			t.Errorf("%+v: want the whole description and the schema, got %+v", input, whole)
+		if whole := tool(input); whole.Description != manual || whole.InputSchema == nil || whole.Annotations == nil {
+			t.Errorf("%+v: want the whole description, the schema and the annotations, got %+v", input, whole)
 		}
 	}
 }

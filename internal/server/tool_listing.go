@@ -21,6 +21,7 @@ func listTools(tools []registry.ToolInfo) {
 	for i := range tools {
 		tools[i].Args = registry.Signature(tools[i].InputSchema)
 		tools[i].InputSchema = nil
+		tools[i].Annotations = nil
 		if inMetadata(tools[i].MCPName) {
 			tools[i].Description = firstLine(tools[i].Description)
 		}

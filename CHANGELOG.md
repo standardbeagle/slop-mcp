@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Tool annotations.** `search_tools`, `slop_reference`, `slop_help` and `agnt_watch` are marked as read-only, so a client that asks before a tool may change something need not ask for them. `get_metadata` is not marked, as its `file_path` writes a file. With `serve --direct-tools` each tool has the annotations its MCP gives it, and `get_metadata` shows them for one tool or with `verbose`. For an MCP whose tools are cached already, they appear when its list is next refreshed.
+
 ## [0.19.0] - 2026-12-29
 
 ### Added

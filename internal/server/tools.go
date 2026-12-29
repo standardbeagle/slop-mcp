@@ -14,12 +14,17 @@ import (
 // This avoids the Go SDK's auto-generated schemas which use patterns like
 // "type": ["null", "object"] that Claude Code's strict validator rejects.
 func (s *Server) registerTools() {
+	// For tools that change nothing, whatever their arguments: a client may then
+	// call them without asking. get_metadata is not one, file_path writes a file.
+	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+
 	// 1. search_tools - Search registered MCP tools
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name:        "search_tools",
 			Description: "Find a tool on the connected MCPs by what it does. Use one to three plain words. Ranked. Each hit shows its arguments (? = optional), so execute_tool can follow. Paginated (default: 8, max: 100). Use offset for next page. Response includes total and has_more.",
 			InputSchema: searchToolsInputSchema,
+			Annotations: readOnly,
 		},
 		s.wrapSearchTools,
 	)
@@ -117,6 +122,7 @@ Use slop_reference to browse built-in functions (map, filter, reduce, json_parse
 			Name:        "slop_reference",
 			Description: "Search SLOP built-in functions. Compact output (name+signature) by default. verbose=true for full details. list_categories=true for category counts.",
 			InputSchema: slopReferenceInputSchema,
+			Annotations: readOnly,
 		},
 		s.wrapSlopReference,
 	)
@@ -127,6 +133,7 @@ Use slop_reference to browse built-in functions (map, filter, reduce, json_parse
 			Name:        "slop_help",
 			Description: "Full details for SLOP function by name. Returns formatted text.",
 			InputSchema: slopHelpInputSchema,
+			Annotations: readOnly,
 		},
 		s.wrapSlopHelp,
 	)
@@ -139,6 +146,7 @@ Use slop_reference to browse built-in functions (map, filter, reduce, json_parse
 			Name:        "agnt_watch",
 			Description: "Build shell command streaming agnt daemon events via `agnt monitor`. Returns `command` for Claude Code Monitor tool or any shell runner. Filters: target (errors/interactions/process/all), proxy_id, process_id, severity, format.",
 			InputSchema: agntWatchInputSchema,
+			Annotations: readOnly,
 		},
 		s.wrapAgntWatch,
 	)

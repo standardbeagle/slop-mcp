@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/standardbeagle/slop-mcp/internal/atomicfile"
 	"github.com/standardbeagle/slop-mcp/internal/config"
 	"github.com/standardbeagle/slop-mcp/internal/filelock"
@@ -22,10 +23,11 @@ const CacheSchemaVersion = 1
 
 // CachedToolInfo mirrors registry.ToolInfo for storage without import cycles.
 type CachedToolInfo struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	MCPName     string         `json:"mcp_name"`
-	InputSchema map[string]any `json:"input_schema,omitempty"`
+	Name        string               `json:"name"`
+	Description string               `json:"description"`
+	MCPName     string               `json:"mcp_name"`
+	InputSchema map[string]any       `json:"input_schema,omitempty"`
+	Annotations *mcp.ToolAnnotations `json:"annotations,omitempty"`
 }
 
 // CacheEntry holds cached tool metadata for a single MCP server.

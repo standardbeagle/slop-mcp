@@ -35,7 +35,8 @@ Options:
 For clients that load tool definitions on demand, such as Claude Code. Their own
 search finds a tool with its schema, so the second search in slop-mcp falls away.
 
-- Each tool of an MCP is listed as `server__tool`, with its schema and your
+- Each tool of an MCP is listed as `server__tool`, with its schema, its
+  annotations (such as read-only) and your
   [customizations](../concepts/customization.md). Local CLI tools are listed as
   `cli__cli_name`, custom tools as `_custom__name`.
 - `search_tools`, `get_metadata` and `execute_tool` are not listed. The other
