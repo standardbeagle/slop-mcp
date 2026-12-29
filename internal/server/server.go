@@ -42,7 +42,8 @@ type Server struct {
 	sessionStore  *builtins.SessionStore
 	memoryStore   *builtins.MemoryStore
 	overrideStore *overrides.Store
-	debugStore    *debugStore // nil if switched off
+	debugStore    *debugStore  // nil if switched off
+	directTools   *directTools // nil unless the tools behind this server are listed as its own
 }
 
 // openOverrideStore builds and opens the overrides store using standard config paths,
@@ -89,6 +90,10 @@ func New(ctx context.Context, mcps []config.MCPConfig) (*Server, error) {
 
 // NewFromConfig creates a new Server from a config struct.
 func NewFromConfig(cfg *config.Config) (*Server, error) {
+	return newServer(cfg, nil)
+}
+
+func newServer(cfg *config.Config, direct *directTools) (*Server, error) {
 	reg := registry.New()
 	store, err := openOverrideStore(reg)
 	if err != nil {
@@ -103,6 +108,7 @@ func NewFromConfig(cfg *config.Config) (*Server, error) {
 		memoryStore:   builtins.NewMemoryStore(),
 		overrideStore: store,
 		debugStore:    newDebugStore(),
+		directTools:   direct,
 	}
 
 	// Create MCP server
@@ -113,7 +119,7 @@ func NewFromConfig(cfg *config.Config) (*Server, error) {
 		},
 		&mcp.ServerOptions{
 			Capabilities: &mcp.ServerCapabilities{
-				Tools: &mcp.ToolCapabilities{},
+				Tools: &mcp.ToolCapabilities{ListChanged: direct != nil},
 			},
 		},
 	)
@@ -121,6 +127,11 @@ func NewFromConfig(cfg *config.Config) (*Server, error) {
 	// Register all tools
 	s.registerTools()
 	s.addInstructions()
+	if s.directTools != nil {
+		s.mcpServer.RemoveTools("search_tools", "get_metadata", "execute_tool")
+		s.registry.OnIndexChange(s.syncDirectTools)
+		s.syncDirectTools()
+	}
 
 	return s, nil
 }
@@ -140,6 +151,9 @@ func (s *Server) Start(ctx context.Context) error {
 	// Load CLI tools from configured directories
 	s.cliRegistry.StopWith(ctx)
 	s.loadCLITools()
+	if s.directTools != nil {
+		s.syncDirectTools()
+	}
 
 	// Load cached tool metadata (non-dynamic MCPs with valid cache)
 	// Cached MCPs skip eager connection and lazy-connect on first execute_tool

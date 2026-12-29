@@ -18,6 +18,9 @@ const (
 const howToCall = "To use one: search_tools with one to three words. Each hit shows its arguments. " +
 	"Then execute_tool. For three or more calls, or to count, sum or filter answers, write one run_slop script."
 
+const howToCallDirectly = "Their tools are listed here as server__tool: call them like any other. " +
+	"For three or more calls, or to count, sum or filter answers, write one run_slop script, which calls them as server.tool(name: value)."
+
 // addInstructions answers initialize with what is behind this server. A client
 // that defers tool definitions shows a model little else, and "search_tools" alone
 // does not say that tickets or browsers can be found there. It is worked out per
@@ -63,13 +66,17 @@ func (s *Server) instructions() string {
 		}
 		entries[i] = name + " (" + strings.Join(shown, ", ") + ")"
 	}
-	text := instructionText(strings.Join(entries, "; "))
+	text := s.instructionText(strings.Join(entries, "; "))
 	if len(text) > maxInstructions {
-		text = instructionText(strings.Join(names, ", "))
+		text = s.instructionText(strings.Join(names, ", "))
 	}
 	return text
 }
 
-func instructionText(mcps string) string {
-	return "MCP servers behind this one: " + mcps + ".\n" + howToCall
+func (s *Server) instructionText(mcps string) string {
+	how := howToCall
+	if s.directTools != nil {
+		how = howToCallDirectly
+	}
+	return "MCP servers behind this one: " + mcps + ".\n" + how
 }
