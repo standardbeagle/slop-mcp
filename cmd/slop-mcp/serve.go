@@ -151,7 +151,7 @@ Options:
 Examples:
   slop-mcp serve                    # Run with stdio transport
   slop-mcp serve --port 8080        # Run with HTTP/SSE on port 8080
-  slop-mcp serve --direct-tools     # For Claude Code, Codex or Antigravity
+  slop-mcp serve --direct-tools     # For a client such as Claude Code
 
 Configuration:
   The server loads MCP configurations from (later overrides earlier):
