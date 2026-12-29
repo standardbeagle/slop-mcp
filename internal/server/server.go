@@ -69,40 +69,12 @@ func openOverrideStore(reg *registry.Registry) (*overrides.Store, error) {
 	return store, nil
 }
 
-// New creates a new Server with the given config.
+// New creates a new Server and connects it to the given MCPs.
 func New(ctx context.Context, mcps []config.MCPConfig) (*Server, error) {
-	reg := registry.New()
-	store, err := openOverrideStore(reg)
+	s, err := NewFromConfig(config.NewConfig())
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{
-		registry:      reg,
-		cliRegistry:   cli.NewRegistry(),
-		config:        config.NewConfig(),
-		logger:        logging.Default(),
-		sessionStore:  builtins.NewSessionStore(),
-		memoryStore:   builtins.NewMemoryStore(),
-		overrideStore: store,
-		debugStore:    newDebugStore(),
-	}
-
-	// Create MCP server
-	s.mcpServer = mcp.NewServer(
-		&mcp.Implementation{
-			Name:    serverName,
-			Version: serverVersion,
-		},
-		&mcp.ServerOptions{
-			Capabilities: &mcp.ServerCapabilities{
-				Tools: &mcp.ToolCapabilities{},
-			},
-		},
-	)
-
-	// Register all tools
-	s.registerTools()
-	s.addInstructions()
 
 	// Connect to provided MCPs
 	for _, mcpCfg := range mcps {
