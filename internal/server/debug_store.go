@@ -58,10 +58,15 @@ type debugSession struct {
 // newDebugStore returns nil if sessions are switched off or have no place.
 func newDebugStore() *debugStore {
 	dir := config.UserConfigDirPath()
-	if dir == "" || strings.EqualFold(os.Getenv("SLOP_MCP_DEBUG_SESSIONS"), "off") {
+	if dir == "" {
 		return nil
 	}
-	return &debugStore{dir: filepath.Join(dir, "debug", "sessions")}
+	d := &debugStore{dir: filepath.Join(dir, "debug", "sessions")}
+	d.sweep(0) // also when they are off now: old ones must not stay
+	if strings.EqualFold(os.Getenv("SLOP_MCP_DEBUG_SESSIONS"), "off") {
+		return nil
+	}
+	return d
 }
 
 // create keeps a script that stopped for the first time.
@@ -88,6 +93,7 @@ func (d *debugStore) open(token string) (debugSession, error) {
 		return debugSession{}, errors.New("this is not a debug_token")
 	}
 
+	d.sweep(0)
 	found := debugSession{store: d, secret: token[:cut]}
 	files, err := d.files()
 	if err != nil {
@@ -159,7 +165,8 @@ func (s debugSession) next(data []byte) (debugSession, error) {
 	if err := n.write(data); err != nil {
 		return n, err
 	}
-	return n, s.remove()
+	_ = s.remove() // if it stays, the higher revision counts until both are too old
+	return n, nil
 }
 
 func (s debugSession) remove() error {
@@ -171,7 +178,7 @@ func (s debugSession) remove() error {
 
 func (s debugSession) write(data []byte) error {
 	if len(data) > maxDebugSessionBytes {
-		return fmt.Errorf("the variables take %d MB, more than the %d MB a session may have", len(data)>>20, maxDebugSessionBytes>>20)
+		return fmt.Errorf("what the script holds and its calls returned takes %d MB, more than the %d MB a session may have", len(data)>>20, maxDebugSessionBytes>>20)
 	}
 	if err := os.MkdirAll(s.store.dir, 0o700); err != nil {
 		return err
@@ -181,17 +188,20 @@ func (s debugSession) write(data []byte) error {
 }
 
 // sweep removes what is too old, and the oldest sessions until one with size bytes
-// fits. What it cannot remove, it tries again next time.
+// fits (0: none is to come). What it cannot remove, it tries again next time.
 func (d *debugStore) sweep(size int) {
 	files, err := d.files()
 	if err != nil {
 		return
 	}
 	slices.SortFunc(files, func(a, b fs.FileInfo) int { return cmp.Compare(b.ModTime().UnixNano(), a.ModTime().UnixNano()) })
-	total := int64(size)
+	total, most := int64(size), maxDebugSessions
+	if size > 0 {
+		most--
+	}
 	for i, f := range files { // the newest first
 		total += f.Size()
-		if i+1 >= maxDebugSessions || total > maxDebugStoreBytes || time.Since(f.ModTime()) >= debugSessionTTL {
+		if i >= most || total > maxDebugStoreBytes || time.Since(f.ModTime()) >= debugSessionTTL {
 			_ = os.Remove(filepath.Join(d.dir, f.Name()))
 		}
 	}

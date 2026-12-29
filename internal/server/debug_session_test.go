@@ -423,8 +423,8 @@ func TestDebugSession_WrongUse(t *testing.T) {
 		"a path":               {map[string]any{"action": "inspect", "debug_token": "../../x-1"}, "no such debug session"},
 		"no token at all":      {map[string]any{"action": "inspect", "debug_token": "x"}, "not a debug_token"},
 		"other script":         {map[string]any{"action": "resume", "debug_token": token, "script": "2"}, "cannot be changed"},
-		"mode when it paused":  {map[string]any{"action": "resume", "debug_token": token, "mode": "retry_call"}, "failed call"},
-		"call when it paused":  {map[string]any{"action": "resume", "debug_token": token, "mode": "retry_call", "call": map[string]any{"method": "x"}}, "no call to change"},
+		"mode when it paused":  {map[string]any{"action": "resume", "debug_token": token, "mode": "retry_call"}, "did not stop at a failed call"},
+		"call when it paused":  {map[string]any{"action": "resume", "debug_token": token, "mode": "retry_call", "call": map[string]any{"method": "x"}}, "did not stop at a failed call"},
 		"set with inspect":     {map[string]any{"action": "inspect", "debug_token": token, "set": map[string]any{"a": 1}}, "need action"},
 		"mode with run":        {map[string]any{"script": "1", "mode": "continue"}, "script that stopped"},
 		"unknown action":       {map[string]any{"action": "patch", "debug_token": token}, "unknown action"},
@@ -512,4 +512,71 @@ func TestDebugSession_StopsInsideAnUpdate(t *testing.T) {
 			assert.EqualValues(t, 2, got["result"])
 		})
 	}
+}
+
+// Conditions are evaluated without a look at the context, so the runtime must
+// have a clock of its own, after a resume as well.
+func TestDebugSession_EndlessConditionLetsGoOfTheLock(t *testing.T) {
+	s := debugServer(t.TempDir())
+	const fib = "def fib(n):\n    if n < 2:\n        return n\n    return fib(n - 1) + fib(n - 2)\npause\n1"
+	got, _ := callRunSlop(t, s, argsJSON(t, map[string]any{"script": fib}))
+	session, err := s.debugStore.open(stoppedToken(t, got))
+	require.NoError(t, err)
+	checkpoint, err := session.checkpoint()
+	require.NoError(t, err)
+	checkpoint.Snapshot.Used.Seconds = 1000
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = s.runResumable(ctx, fib, fib, &session, func(ctx context.Context, rt *slop.Runtime) (*slop.ExecutionResult, error) {
+		rt.Context().Limits.MaxDuration = 1 + checkpoint.Snapshot.Used.Seconds
+		return rt.Resume(ctx, checkpoint, slop.ResumeOptions{Breakpoints: []slop.Breakpoint{{Line: 6, Condition: "fib(60) > 1"}}})
+	})
+	require.Error(t, err)
+	holdSlopLock(t, runsAlone)()
+	assert.Less(t, time.Since(start), 20*time.Second)
+}
+
+func TestDebugSession_PauseGivesWhatWasEmitted(t *testing.T) {
+	got, isError := callRunSlop(t, mockServer(nil), argsJSON(t, map[string]any{"script": "emit(\"report\")\npause\n1"}))
+	require.False(t, isError)
+	assert.Equal(t, []any{"report"}, got["emitted"])
+}
+
+func TestDebugSession_CallWithAFunctionIsNotChanged(t *testing.T) {
+	s := debugServer(t.TempDir())
+	got, _ := callRunSlop(t, s, argsJSON(t, map[string]any{"script": "n = 0\ndef f(x):\n    return x\nmap(5, f)"}))
+	token := stoppedToken(t, got)
+	got, isError := callRunSlop(t, s, argsJSON(t, map[string]any{"action": "resume", "debug_token": token,
+		"mode": "retry_call", "call": map[string]any{"kwargs": map[string]any{"a": 1}}}))
+	require.True(t, isError)
+	assert.Contains(t, got["message"], "function of the script")
+	got, isError = callRunSlop(t, s, argsJSON(t, map[string]any{"action": "resume", "debug_token": token, "mode": "accept_result", "result": 3}))
+	require.False(t, isError, "%v", got)
+}
+
+func TestDebugSession_TimeoutInACallSaysSo(t *testing.T) {
+	s := debugServer(t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	_, err := s.runScript(ctx, "sleep(3600)", nil)
+	require.ErrorContains(t, err, "SLOP execution canceled or timed out")
+	errorToken(t, err)
+}
+
+// A retry of a call that an earlier resume changed takes the lock for that call.
+func TestDebugSession_RetryOfAChangedCallTakesTheScriptLock(t *testing.T) {
+	s := debugServer(t.TempDir())
+	s.memoryStore = builtins.NewMemoryStoreWithDir(t.TempDir())
+	got, _ := callRunSlop(t, s, argsJSON(t, map[string]any{"script": "json_parse(\"{oops\")"}))
+	got, isError := callRunSlop(t, s, argsJSON(t, map[string]any{"action": "resume", "debug_token": stoppedToken(t, got),
+		"mode": "retry_call", "call": map[string]any{"method": "mem_save", "args": []any{1}}}))
+	require.True(t, isError)
+	token := stoppedToken(t, got)
+	unlock := holdSlopLock(t, runsBeside)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, _, err := s.handleRunSlop(ctx, &mcp.CallToolRequest{}, RunSlopInput{Action: "resume", DebugToken: token, Mode: slop.ResumeRetryCall})
+	require.ErrorContains(t, err, "waiting for another SLOP script")
+	unlock()
 }

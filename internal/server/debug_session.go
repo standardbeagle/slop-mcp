@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/standardbeagle/slop-mcp/internal/jsonnum"
@@ -98,10 +99,11 @@ func (s *Server) handleDebugAction(ctx context.Context, input RunSlopInput) (Run
 	case "resume":
 		return s.resumeScript(ctx, session, input)
 	case "abort":
-		if session.state == debugRunning {
-			return RunSlopOutput{}, errDebugBusy
+		taken, err := session.move(debugRunning) // so that nobody resumes it now
+		if err != nil {
+			return RunSlopOutput{}, err
 		}
-		if err := session.remove(); err != nil {
+		if err := taken.remove(); err != nil {
 			return RunSlopOutput{}, err
 		}
 		return RunSlopOutput{Result: "aborted"}, nil
@@ -139,14 +141,10 @@ func (s *Server) runScript(ctx context.Context, script string, breakpoints []slo
 			if _, err := rt.Parse(script); err != nil {
 				return nil, parseSlopError(script, err)
 			}
-			limits := rt.Context().Limits
-			most := limits.MaxDuration
-			limits.MaxDuration = 0
 			r, err := rt.ExecuteResumable(ctx, script, slop.ExecuteOptions{Breakpoints: breakpoints})
 			if !errors.Is(err, slop.ErrModulesNotResumable) || len(breakpoints) > 0 {
 				return r, err
 			}
-			limits.MaxDuration = most
 			value, err := rt.Execute(script)
 			if err != nil {
 				return nil, parseSlopError(script, err)
@@ -169,21 +167,30 @@ func (s *Server) resumeScript(ctx context.Context, session debugSession, input R
 	if opts.Set, err = jsonMapToSlop(input.Set); err != nil {
 		return RunSlopOutput{}, fmt.Errorf("set: %w", err)
 	}
-	if input.Call != nil {
-		if opts.Call, err = s.changedCall(ctx, checkpoint, *input.Call); err != nil {
+	var call *slop.ServiceCall
+	if input.Call != nil || input.Mode == slop.ResumeRetryCall {
+		if call, err = s.failedCall(ctx, checkpoint); err != nil {
 			return RunSlopOutput{}, err
 		}
 	}
+	if input.Call != nil {
+		if err := input.Call.change(call); err != nil {
+			return RunSlopOutput{}, err
+		}
+		opts.Call = call
+	}
 	breakpoints := slices.Concat(checkpoint.Breakpoints, input.Breakpoints)
-	return s.runResumable(ctx, checkpoint.Script, lockText(checkpoint.Script, breakpoints, opts.Call), &session,
+	return s.runResumable(ctx, checkpoint.Script, lockText(checkpoint.Script, breakpoints, call), &session,
 		func(ctx context.Context, rt *slop.Runtime) (*slop.ExecutionResult, error) {
-			rt.Context().Limits.MaxDuration = 0
+			// The runtime counts the time of all runs together; each has the whole of it.
+			rt.Context().Limits.MaxDuration += max(0, checkpoint.Snapshot.Used.Seconds)
 			return rt.Resume(ctx, checkpoint, opts)
 		})
 }
 
-// changedCall is the failed call with the parts that change has.
-func (s *Server) changedCall(ctx context.Context, c *slop.Checkpoint, change SlopCall) (*slop.ServiceCall, error) {
+// failedCall is the call a script stopped at. Its values are not those of the
+// script when it is resumed, but copies.
+func (s *Server) failedCall(ctx context.Context, c *slop.Checkpoint) (*slop.ServiceCall, error) {
 	rt := s.newSlopRuntime(ctx)
 	defer rt.Close()
 	state, err := rt.Inspect(c)
@@ -191,29 +198,61 @@ func (s *Server) changedCall(ctx context.Context, c *slop.Checkpoint, change Slo
 		return nil, err
 	}
 	if state.Call == nil {
-		return nil, errors.New("the script did not stop at a failed call, so there is no call to change")
+		return nil, errors.New("the script did not stop at a failed call")
 	}
-	call := *state.Call
-	if change.Service != "" {
-		call.Service = change.Service
+	return state.Call, nil
+}
+
+// change replaces the parts of call that c has.
+func (c *SlopCall) change(call *slop.ServiceCall) (err error) {
+	if c.Service != "" {
+		call.Service = c.Service
 	}
-	if change.Method != "" {
-		call.Method = change.Method
+	if c.Method != "" {
+		call.Method = c.Method
 	}
-	if change.Args != nil {
-		call.Args = make([]slop.Value, len(change.Args))
-		for i, arg := range change.Args {
+	if c.Args != nil {
+		call.Args = make([]slop.Value, len(c.Args))
+		for i, arg := range c.Args {
 			if call.Args[i], err = jsonToSlop(arg); err != nil {
-				return nil, fmt.Errorf("call.args[%d]: %w", i, err)
+				return fmt.Errorf("call.args[%d]: %w", i, err)
 			}
 		}
 	}
-	if change.Kwargs != nil {
-		if call.Kwargs, err = jsonMapToSlop(change.Kwargs); err != nil {
-			return nil, fmt.Errorf("call.kwargs: %w", err)
+	if c.Kwargs != nil {
+		if call.Kwargs, err = jsonMapToSlop(c.Kwargs); err != nil {
+			return fmt.Errorf("call.kwargs: %w", err)
 		}
 	}
-	return &call, nil
+	// A copy of a function would work with copies of the script's variables.
+	if holdsFunction(slop.NewListValue(call.Args), nil) || holdsFunction(&slop.MapValue{Pairs: call.Kwargs}, nil) {
+		return errors.New("this call is given a function of the script, so it cannot be changed: retry it as it is, or use accept_result")
+	}
+	return nil
+}
+
+// holdsFunction looks into lists and maps, each once.
+func holdsFunction(v slop.Value, seen map[slop.Value]bool) bool {
+	if seen == nil {
+		seen = map[slop.Value]bool{}
+	}
+	if seen[v] {
+		return false
+	}
+	seen[v] = true
+	switch v := v.(type) {
+	case *slop.ListValue:
+		return slices.ContainsFunc(v.Elements, func(item slop.Value) bool { return holdsFunction(item, seen) })
+	case *slop.MapValue:
+		for _, item := range v.Pairs {
+			if holdsFunction(item, seen) {
+				return true
+			}
+		}
+	case *slop.StringValue, *slop.IntValue, *slop.NumberValue, *slop.BoolValue, *slop.NullValue:
+		return false
+	}
+	return slices.Contains([]string{"function", "lambda", "builtin", "service"}, v.Type())
 }
 
 func jsonToSlop(data json.RawMessage) (slop.Value, error) {
@@ -240,9 +279,7 @@ func jsonMapToSlop(m map[string]json.RawMessage) (map[string]slop.Value, error) 
 }
 
 // runResumable runs a script, or goes on with the one of session, and keeps it if
-// it stops. run gets a new runtime. Each run has the whole time of a script, which
-// ctx limits, so run switches off the limit of the runtime: that one goes on
-// counting after a resume.
+// it stops. run gets a new runtime. Each run has the whole time of a script.
 func (s *Server) runResumable(ctx context.Context, script, lockText string, session *debugSession,
 	run func(context.Context, *slop.Runtime) (*slop.ExecutionResult, error),
 ) (RunSlopOutput, error) {
@@ -280,6 +317,7 @@ func (s *Server) runResumable(ctx context.Context, script, lockText string, sess
 		debug   slopDebugInfo
 		refused error // nothing of the script ran
 	}
+	var left atomic.Bool // the caller has its answer already
 	handedOff = true
 	result, err := awaitSlop(execCtx, stopGrace, release, func() (outcome, error) {
 		r, err := run(execCtx, rt)
@@ -291,15 +329,19 @@ func (s *Server) runResumable(ctx context.Context, script, lockText string, sess
 			}
 			return outcome{refused: err}, nil
 		}
+		if running == nil && left.Load() {
+			return outcome{ExecutionResult: r}, nil // nobody would have the token
+		}
 		return outcome{r, s.keepStopped(execCtx, r, running), nil}, nil
 	})
 	if err != nil { // it panicked, or did not stop in time
+		left.Store(true)
 		return RunSlopOutput{}, parseSlopError(script, err)
 	}
 	if result.refused != nil {
 		return RunSlopOutput{}, result.refused
 	}
-	return runOutput(script, result.ExecutionResult, result.debug)
+	return runOutput(script, result.ExecutionResult, result.debug, execCtx.Err() != nil)
 }
 
 // keepStopped saves a script that stopped, and ends the session of one that did
@@ -344,20 +386,22 @@ func (s *Server) keepStopped(ctx context.Context, r *slop.ExecutionResult, runni
 	return slopDebugInfo{DebugToken: kept.token(), ResumeModes: resumeModes(r.Checkpoint)}
 }
 
-func runOutput(script string, r *slop.ExecutionResult, debug slopDebugInfo) (RunSlopOutput, error) {
+func runOutput(script string, r *slop.ExecutionResult, debug slopDebugInfo, timeUp bool) (RunSlopOutput, error) {
+	// ValueToGo first: valueToAny alone would show the evaluator's structs.
+	emitted := make([]any, 0, len(r.Emitted))
+	for _, v := range r.Emitted {
+		emitted = append(emitted, valueToAny(slop.ValueToGo(v)))
+	}
 	if r.Status == slop.StatusCompleted {
-		// ValueToGo first: valueToAny alone would show the evaluator's structs.
-		emitted := make([]any, 0, len(r.Emitted))
-		for _, v := range r.Emitted {
-			emitted = append(emitted, valueToAny(slop.ValueToGo(v)))
-		}
 		return RunSlopOutput{Result: valueToAny(slop.ValueToGo(r.Result)), Emitted: emitted}, nil
 	}
 	stopped := describeStop(script, r.Checkpoint)
 	if r.Status == slop.StatusPaused {
 		stopped.slopDebugInfo = debug
-		stopped.EmittedCount = len(r.Emitted)
-		return RunSlopOutput{Stopped: &stopped}, nil
+		return RunSlopOutput{Emitted: emitted, Stopped: &stopped}, nil
+	}
+	if timeUp {
+		stopped.Message = "SLOP execution canceled or timed out: " + stopped.Message
 	}
 	return RunSlopOutput{}, &slopError{
 		Type:    "runtime",
@@ -373,9 +417,6 @@ func describeStop(script string, c *slop.Checkpoint) StoppedRun {
 	stopped := StoppedRun{Reason: c.Reason, Message: c.Message, Line: c.Location.Line}
 	if c.Failure != nil {
 		stopped.Message = c.Failure.Message
-		if c.Failure.Kind == slop.FailureInterrupted {
-			stopped.Message = "SLOP execution canceled or timed out: " + stopped.Message
-		}
 	}
 	if lines := strings.Split(script, "\n"); stopped.Line > 0 && stopped.Line <= len(lines) {
 		stopped.SourceLine = strings.TrimSpace(lines[stopped.Line-1])
