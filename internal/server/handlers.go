@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -138,6 +139,27 @@ func extractParamDescs(inputSchema map[string]any) map[string]string {
 		}
 	}
 	return out
+}
+
+// withParamDescs returns the schema with the given descriptions of its parameters.
+// The schema may be shared with the immutable index snapshot, so what changes is
+// copied: changing it in place would pollute the index and race with readers.
+func withParamDescs(inputSchema map[string]any, descs map[string]string) map[string]any {
+	props, ok := inputSchema["properties"].(map[string]any)
+	if !ok || len(descs) == 0 {
+		return inputSchema
+	}
+	props = maps.Clone(props)
+	for name, desc := range descs {
+		if prop, ok := props[name].(map[string]any); ok {
+			prop = maps.Clone(prop)
+			prop["description"] = desc
+			props[name] = prop
+		}
+	}
+	inputSchema = maps.Clone(inputSchema)
+	inputSchema["properties"] = props
+	return inputSchema
 }
 
 // searchWait bounds how long a search without a hit waits for MCPs that are still
@@ -966,34 +988,7 @@ func (s *Server) handleGetMetadata(
 						"params":      upstreamParams,
 					}
 				}
-				// Merge param descriptions into a deep copy of the InputSchema.
-				// The schema map may be shared with the immutable index snapshot
-				// (cached MCPs), so mutating it in place would pollute the index
-				// and race with concurrent readers.
-				if ov.Params != nil && metadata[i].Tools[j].InputSchema != nil {
-					if props, ok := metadata[i].Tools[j].InputSchema["properties"].(map[string]any); ok {
-						schemaCopy := make(map[string]any, len(metadata[i].Tools[j].InputSchema))
-						for k, v := range metadata[i].Tools[j].InputSchema {
-							schemaCopy[k] = v
-						}
-						propsCopy := make(map[string]any, len(props))
-						for k, v := range props {
-							propsCopy[k] = v
-						}
-						for paramName, paramDesc := range ov.Params {
-							if prop, ok := propsCopy[paramName].(map[string]any); ok {
-								propCopy := make(map[string]any, len(prop))
-								for k, v := range prop {
-									propCopy[k] = v
-								}
-								propCopy["description"] = paramDesc
-								propsCopy[paramName] = propCopy
-							}
-						}
-						schemaCopy["properties"] = propsCopy
-						metadata[i].Tools[j].InputSchema = schemaCopy
-					}
-				}
+				metadata[i].Tools[j].InputSchema = withParamDescs(tool.InputSchema, ov.Params)
 			}
 		}
 	}
