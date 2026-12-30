@@ -23,7 +23,7 @@ import (
 
 const (
 	serverName    = "slop-mcp"
-	serverVersion = "0.18.0"
+	serverVersion = "0.19.0"
 )
 
 // Keep the downstream MCP client Implementation version in sync with the
