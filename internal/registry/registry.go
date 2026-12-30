@@ -89,6 +89,9 @@ type ToolInfo struct {
 	Description string         `json:"description"`
 	MCPName     string         `json:"mcp_name"`
 	InputSchema map[string]any `json:"input_schema,omitempty"`
+	// Annotations are the hints of the MCP on what a call does, unchanged.
+	// Lists leave them out, as they do the schema.
+	Annotations *mcp.ToolAnnotations `json:"annotations,omitempty"`
 	// Args is the schema as a call's argument list, set in lists that leave
 	// the schema out (see Signature).
 	Args string `json:"args,omitempty"`
@@ -494,6 +497,7 @@ func (r *Registry) LoadCache(cfg *config.Config) int {
 				Description: ct.Description,
 				MCPName:     ct.MCPName,
 				InputSchema: ct.InputSchema,
+				Annotations: ct.Annotations,
 			}
 		}
 
@@ -693,6 +697,7 @@ func (r *Registry) updateCache(mcpName string) {
 			Description: t.UpstreamDescription(),
 			MCPName:     t.MCPName,
 			InputSchema: t.InputSchema,
+			Annotations: t.Annotations,
 		}
 	}
 
@@ -2408,6 +2413,7 @@ func fetchTools(ctx context.Context, mcpName string, session *mcp.ClientSession)
 			Description: tool.Description,
 			MCPName:     mcpName,
 			InputSchema: inputSchema,
+			Annotations: tool.Annotations,
 		})
 	}
 	return tools, nil

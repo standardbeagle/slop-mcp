@@ -56,7 +56,7 @@ func (s *Server) syncDirectTools() {
 			continue
 		}
 		s.mcpServer.AddTool(
-			&mcp.Tool{Name: name, Description: tool.Description, InputSchema: tool.InputSchema},
+			&mcp.Tool{Name: name, Description: tool.Description, InputSchema: tool.InputSchema, Annotations: tool.Annotations},
 			s.directToolHandler(tool.MCPName, tool.Name),
 		)
 	}
