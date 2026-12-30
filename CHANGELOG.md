@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`execute_tool` returns only the fields you name.** `fields: ["total", "items.title"]` cuts a JSON answer down to these, also through lists, in structured content and in text. A field that matches nothing is named in a note. Errors and answers that are not JSON come back whole, and without `fields` nothing changes.
+
 ## [0.19.0] - 2026-12-30
 
 ### Added
