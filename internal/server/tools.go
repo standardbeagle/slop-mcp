@@ -33,7 +33,7 @@ func (s *Server) registerTools() {
 	s.mcpServer.AddTool(
 		&mcp.Tool{
 			Name:        "execute_tool",
-			Description: "Run a tool found with search_tools. Pass its arguments in parameters, named as its args name them. Returns underlying MCP response as-is.",
+			Description: "Run a tool found with search_tools. Pass its arguments in parameters, named as its args name them. Returns underlying MCP response as-is, or only the fields you name.",
 			InputSchema: executeToolInputSchema,
 		},
 		s.wrapExecuteTool,
@@ -200,6 +200,7 @@ type execToolArgs struct {
 	MCPName    string          `json:"mcp_name"`
 	ToolName   string          `json:"tool_name"`
 	Parameters json.RawMessage `json:"parameters,omitempty"`
+	Fields     []string        `json:"fields,omitempty"`
 }
 
 // parseExecuteToolArgs decodes execute_tool arguments, preserving the raw
@@ -254,7 +255,11 @@ func (s *Server) wrapExecuteTool(ctx context.Context, req *mcp.CallToolRequest) 
 				wrong, wrong)), nil
 		}
 	}
-	return s.callTool(ctx, req, input)
+	result, err := s.callTool(ctx, req, input)
+	if err != nil {
+		return nil, err
+	}
+	return selectAnswerFields(result, input.Fields), nil
 }
 
 // callTool runs one tool of an MCP, or a local one, and answers as the tool did.
