@@ -74,10 +74,11 @@ Execute a tool on a specific MCP.
 | `mcp_name` | string | Yes | Target MCP name |
 | `tool_name` | string | Yes | Tool to execute |
 | `parameters` | object | No | Tool parameters |
+| `fields` | array of strings | No | Return only these fields of a JSON answer |
 
 ### Response
 
-Returns the tool's response:
+Returns the tool's response, unchanged unless `fields` is given:
 
 ```json
 {
@@ -105,7 +106,25 @@ execute_tool mcp_name="github" tool_name="create_issue" \
     "body": "Description here",
     "labels": ["bug", "priority-high"]
   }
+
+# Only some fields of a long answer
+execute_tool mcp_name="github" tool_name="search_issues" \
+  parameters={"query": "is:open"} fields=["total_count", "items.number", "items.title"]
 ```
+
+### Choosing fields
+
+A field is a path with dots. It goes through lists, so `items.title` gives the title of
+every item: `{"items": [{"title": "..."}, {"title": "..."}]}`. This applies to structured
+content and to text that is JSON.
+
+- A field that matches nothing is named in a note after the answer, with the fields the
+  answer has. The answer then comes as text only, without structured content.
+- An answer that is not a JSON object or list comes back whole, with a note.
+- An error comes back whole.
+- With `serve --direct-tools`, `execute_tool` is not listed, and the tools have no
+  `fields`: they take the arguments of their own MCP. Use `run_slop` to shorten an
+  answer there.
 
 ---
 
